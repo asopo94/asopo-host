@@ -67,8 +67,8 @@ fn protect_path(path: &std::path::Path) -> ResultType<()> {
     Ok(())
 }
 
-// Native Windows DACL, no shell/args/logs containing credentials.
-#[cfg(windows)] Protect both
+// Native Windows DACL, no shell/args/logs containing credentials. Protect both
+#[cfg(windows)]
 // directory and file: full control ONLY LocalSystem and built-in Administrators.
 fn protect_path(path: &std::path::Path) -> ResultType<()> {
     use std::os::windows::ffi::OsStrExt;
