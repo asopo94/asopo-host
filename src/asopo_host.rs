@@ -7,12 +7,21 @@ pub const API: &str = "https://consola.asopo.es";
 pub const PUBLIC_KEY: &str = "j1ZR1JzPurFZXhSEY5YtkWIJF3Z3qzEDPuoiFLRE4rE=";
 
 // Requires usable individual permanent credential persisted by the protected service.
+#[cfg(windows)]
 pub fn receiver_authorized() -> bool {
     // is_root() on Windows compares the process TokenUser SID to LocalSystem,
     // not group membership or elevation. No profile/config access before this.
     if !crate::platform::is_root() || !crate::platform::is_cur_exe_the_installed() { return false; }
     let (_, _, _, installed) = crate::platform::get_install_info();
     crate::asopo_host_authority_windows::authorized(std::path::Path::new(&installed))
+}
+
+/// macOS: el ejecutable es el instalado en /Applications/Asopo Host.app y estan su LaunchDaemon y su
+/// LaunchAgent (solo un administrador puede escribirlos en /Library). En macOS el receptor corre en la
+/// sesion del usuario, como en RustDesk: la frontera es la cuenta de usuario del Mac.
+#[cfg(target_os = "macos")]
+pub fn receiver_authorized() -> bool {
+    crate::platform::is_installed() && crate::platform::macos::is_installed_daemon(false)
 }
 
 pub fn is_enrolled() -> bool {

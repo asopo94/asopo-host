@@ -1186,7 +1186,7 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if crate::asopo_host::ENABLED { return Ok(()); }
     let (request, url) =
         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
@@ -1262,7 +1262,7 @@ pub fn is_setup(name: &str) -> bool {
 }
 
 pub fn get_custom_rendezvous_server(custom: String) -> String {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if crate::asopo_host::ENABLED { return crate::asopo_host::SERVER.to_owned(); }
     #[cfg(windows)]
     if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
@@ -1298,7 +1298,7 @@ pub fn get_api_server(api: String, custom: String) -> String {
 }
 
 fn get_api_server_(api: String, custom: String) -> String {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if crate::asopo_host::ENABLED { return crate::asopo_host::API.to_owned(); }
     #[cfg(windows)]
     if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
@@ -2171,7 +2171,7 @@ pub fn decode64<T: AsRef<[u8]>>(input: T) -> Result<Vec<u8>, base64::DecodeError
 }
 
 pub async fn get_key(sync: bool) -> String {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if crate::asopo_host::ENABLED { return crate::asopo_host::PUBLIC_KEY.to_owned(); }
     #[cfg(windows)]
     if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {

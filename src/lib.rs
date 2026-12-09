@@ -79,9 +79,9 @@ pub mod virtual_display_manager;
 
 mod kcp_stream;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod asopo_host;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod asopo_host_provision;
 #[cfg(windows)]
 mod asopo_host_authority_policy;

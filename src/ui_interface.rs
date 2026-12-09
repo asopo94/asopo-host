@@ -125,7 +125,7 @@ pub fn install_me(_options: String, _path: String, _silent: bool, _debug: bool) 
 
 #[inline]
 pub fn update_me(_path: String) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if crate::asopo_host::ENABLED { return; }
     goto_install();
 }

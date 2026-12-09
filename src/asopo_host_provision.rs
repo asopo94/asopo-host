@@ -58,7 +58,17 @@ pub async fn commit(pid: u32, value: String) -> ResultType<bool> {
     Ok(crate::asopo_host::is_enrolled())
 }
 
-// Native Windows DACL, no shell/args/logs containing credentials. Protect both
+// macOS: solo el usuario propietario (carpeta 700, archivo 600).
+#[cfg(target_os = "macos")]
+fn protect_path(path: &std::path::Path) -> ResultType<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if path.is_dir() { 0o700 } else { 0o600 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+// Native Windows DACL, no shell/args/logs containing credentials.
+#[cfg(windows)] Protect both
 // directory and file: full control ONLY LocalSystem and built-in Administrators.
 fn protect_path(path: &std::path::Path) -> ResultType<()> {
     use std::os::windows::ffi::OsStrExt;

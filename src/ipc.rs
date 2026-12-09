@@ -871,7 +871,7 @@ impl Drop for CheckIfRestart {
 }
 
 async fn handle(data: Data, stream: &mut Connection) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if crate::asopo_host::ENABLED {
         // Existing listener already verifies the exact peer executable. Provision
         // only from an elevated local process, to installed LocalSystem server.
@@ -883,7 +883,11 @@ async fn handle(data: Data, stream: &mut Connection) {
                     return;
                 }
                 let pid=stream.peer_pid();
-                let authorized=pid.map(|p| crate::platform::windows::is_elevated(Some(p)).unwrap_or(false)).unwrap_or(false)
+                #[cfg(windows)]
+                let peer_ok=pid.map(|p| crate::platform::windows::is_elevated(Some(p)).unwrap_or(false)).unwrap_or(false);
+                #[cfg(target_os = "macos")]
+                let peer_ok=pid.is_some();
+                let authorized=peer_ok
                     && crate::asopo_host::receiver_authorized();
                 let reply=if authorized {
                     if let Some(pid)=pid {
@@ -1975,7 +1979,7 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
     // The daemon ACK/NACK is expected quickly since it applies the config in-process.
     let ms_timeout = 10_000;
     let mut c = connect(ms_timeout, "").await?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let name = if crate::asopo_host::ENABLED { "asopo-host-provision" } else { "permanent-password" };
     #[cfg(not(windows))]
     let name = "permanent-password";

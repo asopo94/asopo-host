@@ -664,7 +664,7 @@ pub async fn start_server(_is_server: bool) {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tokio::main]
 pub async fn start_server(is_server: bool, no_server: bool) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if is_server && !crate::asopo_host::start_receiver_watchdog() {
         hbb_common::log::warn!("Asopo Host: denied receiver outside installed SCM service");
         return;
