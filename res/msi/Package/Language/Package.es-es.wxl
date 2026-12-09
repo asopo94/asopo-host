@@ -1,0 +1,52 @@
+﻿<!--
+This file contains the declaration of all the localizable strings.
+-->
+<WixLocalization Culture="es-es" Codepage="1252"
+	xmlns="http://wixtoolset.org/schemas/v4/wxl">
+
+	<String Id="SummaryCodepage" Value="1252" />
+	<String Id="ProductLanguage" Value="3082" />
+
+	<!-- General strings -->
+	<String Id="DowngradeError" Value="Ya hay una versión más reciente de [ProductName] instalada." />
+
+	<String Id="AR_Comment" Value="Asopo Host: candidato sin firma; provision individual local obligatoria." />
+
+	<String Id="F_App" Value="Asopo Host" />
+	<String Id="F_App_Desc" Value="Instalación de Asopo Host." />
+
+	<String Id="SC_Uninstall" Value="Desinstalar Asopo Host" />
+	<String Id="SC_Uninstall_Desc" Value="Elimina Asopo Host del equipo." />
+
+	<!-- Client related strings -->
+	<String Id="F_Client" Value="Interfaz" />
+	<String Id="F_Client_Desc" Value="Interfaz de asistencia." />
+	<String Id="F_LAVFilters" Value="Filtros LAV" />
+	<String Id="F_LAVFilters_Desc" Value="Filtros multimedia." />
+
+	<String Id="SC_Client" Value="Asopo Host" />
+	<String Id="SC_Client_Desc" Value="Iniciar Asopo Host." />
+
+	<String Id="SC_Client_Tray" Value="Asopo Host en la bandeja" />
+	<String Id="SC_Client_Tray_Desc" Value="Iniciar el icono de Asopo Host." />
+
+	<!-- Server related strings -->
+	<String Id="F_Server" Value="Servicio" />
+	<String Id="F_Server_Desc" Value="Servicio de recepción de asistencia." />
+
+	<String Id="Service_DisplayName" Value="Servicio Asopo Host" />
+	<String Id="Service_Description" Value="Servicio de Asopo Host; provision individual local obligatoria." />
+
+	<!-- Launch Conditions -->
+	<String Id="LC_OS" Value="[ProductName] requiere Windows 10 o posterior." />
+	<String Id="LC_ADMIN" Value="Se necesitan permisos de administrador para instalar [ProductName]." />
+
+	<!-- User Interfaces -->
+	<String Id="AnotherAppDialogTitle" Value="Cancelar instalación."/>
+	<String Id="AnotherAppDialogDescription" Value="Esta aplicación está instalada por otro método. Desinstálela antes de continuar."/>
+
+	<String Id="MyInstallDirDlgDesktopShortcuts" Value="Crear icono en el escritorio" />
+	<String Id="MyInstallDirDlgStartMenuShortcuts" Value="Crear accesos en el menú Inicio" />
+	<String Id="MyInstallDirDlgPrinter" Value="Instalar impresora de Asopo Host (opcional)" />
+
+</WixLocalization>

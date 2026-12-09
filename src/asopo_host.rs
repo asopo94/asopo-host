@@ -1,0 +1,98 @@
+// Asopo Host, derivado AGPL, modificaciones 2026-11-11.
+// Local supervised provisioning; backend enrollment and tenant ACL are separate.
+use hbb_common::config;
+pub const ENABLED: bool = true;
+pub const SERVER: &str = "consola.asopo.es";
+pub const API: &str = "https://consola.asopo.es";
+pub const PUBLIC_KEY: &str = "j1ZR1JzPurFZXhSEY5YtkWIJF3Z3qzEDPuoiFLRE4rE=";
+
+// Requires usable individual permanent credential persisted by the protected service.
+pub fn receiver_authorized() -> bool {
+    // is_root() on Windows compares the process TokenUser SID to LocalSystem,
+    // not group membership or elevation. No profile/config access before this.
+    if !crate::platform::is_root() || !crate::platform::is_cur_exe_the_installed() { return false; }
+    let (_, _, _, installed) = crate::platform::get_install_info();
+    crate::asopo_host_authority_windows::authorized(std::path::Path::new(&installed))
+}
+
+pub fn is_enrolled() -> bool {
+    receiver_authorized() && config::Config::has_persisted_local_permanent_password()
+}
+
+pub fn start_receiver_watchdog() -> bool {
+    if !receiver_authorized() { return false; }
+    static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STARTED.get_or_init(|| std::thread::Builder::new().name("asopo-authority".into())
+        .spawn(|| loop {
+            // This thread exists only in the attested --server child, not UI/service.
+            // Exit closes ALL sockets/workers even if async runtime/CM is blocked.
+            if !receiver_authorized() {
+                hbb_common::log::warn!("Asopo Host: service authority lost; receiver terminating");
+                std::process::exit(1);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }).is_ok())
+}
+
+pub fn reject_cli(args: impl Iterator<Item = String>) -> bool {
+    args.into_iter().any(|arg| {
+        let arg = arg.to_ascii_lowercase();
+        let key = arg.split('=').next().unwrap_or("");
+        arg.contains("://") || key.starts_with("--install") || key.starts_with("--uninstall") || [ 
+            "--connect", "--play", "--file-transfer", "--view-camera",
+            "--port-forward", "--terminal", "--rdp", "--switch_uuid",
+            "--password", "--config", "--import-config", "--deploy",
+            "--update", "--install", "--silent-install", "--uninstall",
+            "--before-uninstall", "--after-install", "--remove", "--portable-service",
+        ].contains(&key)
+    })
+}
+
+pub fn configure() {
+    *config::APP_NAME.write().unwrap() = "Asopo Host".to_owned();
+    config::HARD_SETTINGS.write().unwrap().insert("conn-type".into(), "incoming".into());
+    config::OVERWRITE_LOCAL_SETTINGS.write().unwrap().insert("lang".into(), "es".into());
+    *config::EXE_RENDEZVOUS_SERVER.write().unwrap() = SERVER.to_owned();
+    let mut settings = config::OVERWRITE_SETTINGS.write().unwrap();
+    for (name, value) in [
+        ("custom-rendezvous-server", SERVER),
+        ("relay-server", "consola.asopo.es:21117"),
+        ("api-server", API), ("key", PUBLIC_KEY),
+        ("verification-method", "use-permanent-password"),
+        ("approve-mode", "password"),
+        ("allow-auto-update", "N"),
+        ("enable-lan-discovery", "N"),
+        ("direct-server", "N"),
+    ] { settings.insert(name.into(), value.into()); }
+    drop(settings);
+    // Asopo 20261207: el menu de la bandeja no ofrece «Detener servicio» (deshabilitar cierre).
+    config::BUILTIN_SETTINGS.write().unwrap().insert(base::config::keys::OPTION_HIDE_STOP_SERVICE.into(), "Y".into());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn not_enrolled_is_closed() {
+        // Pure empty-credential check: never initialize real per-user CONFIG in tests.
+        assert!(!config::local_permanent_password_storage_is_usable_for_auth("", ""));
+    }
+    #[test] fn cli_rejects_outgoing_and_secrets() {
+        for arg in ["--connect", "--connect=123", "--switch_uuid", "rustdesk://123", "asopohost://123", "--password", "--import-config", "--deploy", "--update", "--rdp"] {
+            assert!(reject_cli(vec![arg.to_owned()].into_iter()), "{}", arg);
+        }
+    }
+    #[test] fn permits_service_and_metadata_only_examples() {
+        for arg in ["--service", "--server", "--tray", "--version", "--build-date"] {
+            assert!(!reject_cli(vec![arg.to_owned()].into_iter()));
+        }
+    }
+    #[test] fn configured_policy_overrides_saved_options() {
+        configure();
+        assert_eq!(config::Config::get_rendezvous_server(), format!("{}:21116", SERVER));
+        assert_eq!(config::Config::get_option("key"), PUBLIC_KEY);
+        assert_eq!(config::Config::get_option("verification-method"), "use-permanent-password");
+        assert!(config::is_incoming_only());
+        assert_eq!(crate::ui_interface::get_builtin_option(base::config::keys::OPTION_HIDE_STOP_SERVICE), "Y");
+        assert_eq!(*config::APP_NAME.read().unwrap(), "Asopo Host");
+    }
+}
