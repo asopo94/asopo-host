@@ -102,8 +102,19 @@ jobs:
           submodules: recursive
 
       - name: Install build runtime
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
-          brew install llvm create-dmg
+          if [ "$(uname -m)" = "x86_64" ]; then
+              # Homebrew ya no publica bottles para Intel: llvm se compilaria desde fuente (horas, se cuelga el paso).
+              # bindgen usa el libclang de las Command Line Tools de Xcode.
+              brew install create-dmg
+              xcrun --find clang && ls "$(xcode-select -p)"/usr/lib/libclang.dylib 2>/dev/null || ls /Library/Developer/CommandLineTools/usr/lib/libclang.dylib
+          else
+              brew install llvm create-dmg
+          fi
           # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
           if command -v pkg-config &>/dev/null; then
               echo "pkg-config is already installed"
