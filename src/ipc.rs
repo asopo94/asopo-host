@@ -1982,16 +1982,17 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
     // The daemon ACK/NACK is expected quickly since it applies the config in-process.
     let ms_timeout = 10_000;
     let mut c = connect(ms_timeout, "").await?;
+    // Asopo: el alta va siempre por "asopo-host-provision" (antes en macOS/Linux se pisaba con
+    // "permanent-password", que el servicio descarta sin responder: 10 s pensando y «No se pudo completar»).
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     let name = if crate::asopo_host::ENABLED { "asopo-host-provision" } else { "permanent-password" };
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let name = "permanent-password";
     c.send_config(name, v).await?;
     if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
         if name2 == name {
             let v = v.trim();
             let ok = v == "Y";
-            #[cfg(windows)]
             if name == "asopo-host-provision" { return Ok(ok); }
             if ok {
                 #[cfg(target_os = "windows")]
