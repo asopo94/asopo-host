@@ -233,6 +233,11 @@ jobs:
           sed -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$CREATE_DMG"
           APP="$(ls -d ./flutter/build/macos/Build/Products/Release/*.app | head -1)"
           echo "app: $APP"; ls "$APP/Contents/MacOS"
+          # Sin certificado de Apple: firma ad hoc. Sin ninguna firma válida (build.py copia «service»
+          # dentro de la app después de compilar y rompe el sello), macOS en Apple Silicon no la arranca.
+          xattr -cr "$APP"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
           create-dmg --volname "Asopo Host" --icon "$(basename "$APP")" 200 190 --hide-extension "$(basename "$APP")" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg "$APP"
 
       - name: Cifrar el instalador (lleva dentro la clave de los Host)
