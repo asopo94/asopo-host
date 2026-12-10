@@ -159,10 +159,24 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Future<void> provisionAsopoHost() async {
     if (!await _asopoAskTechKey()) return;
     if (!mounted) return;
-    // macOS: el alta del equipo exige la contraseña de un administrador del Mac.
-    if (isMacOS && !await bind.mainCheckSuperUserPermission()) return;
+    // macOS: sin el servicio (LaunchDaemon + LaunchAgent) no hay receptor. Se instala aquí, con la
+    // contraseña de administrador del Mac; si ya está, basta con comprobar que es administrador.
+    if (isMacOS && !bind.mainIsInstalledDaemon(prompt: false)) {
+      bind.mainIsInstalledDaemon(prompt: true);
+      for (var i = 0; i < 60 && !bind.mainIsInstalledDaemon(prompt: false); i++) {
+        await Future.delayed(const Duration(seconds: 1));
+      }
+      if (!bind.mainIsInstalledDaemon(prompt: false)) return;
+    } else if (isMacOS && !await bind.mainCheckSuperUserPermission()) {
+      return;
+    }
     if (!mounted) return;
+    // El receptor tarda unos segundos en arrancar tras instalar el servicio.
     String secret = await bind.mainGetCommon(key: 'asopo-host-new-secret');
+    for (var i = 0; i < 15 && secret.length != 32 && mounted; i++) {
+      await Future.delayed(const Duration(seconds: 1));
+      secret = await bind.mainGetCommon(key: 'asopo-host-new-secret');
+    }
     if (!mounted) return;
     if (secret.length != 32) {
       await showDialog<void>(context: context, builder: (context) => AlertDialog(
