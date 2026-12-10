@@ -906,6 +906,9 @@ async fn handle(data: Data, stream: &mut Connection) {
             if value.is_some() && ["permanent-password","salt"].contains(&name.as_str()) { return; }
         }
         // Bulk config writes cannot import credentials or security settings.
+        // Windows: el servicio SYSTEM es la autoridad. En Linux/macOS el receptor corre como el usuario y
+        // debe sincronizar su configuración con el servicio de root (si no, lo reintenta sin fin).
+        #[cfg(windows)]
         if matches!(&data, Data::SyncConfig(Some(_))) { return; }
     }
 
