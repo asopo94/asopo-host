@@ -58,8 +58,8 @@ pub async fn commit(pid: u32, value: String) -> ResultType<bool> {
     Ok(crate::asopo_host::is_enrolled())
 }
 
-// macOS: solo el usuario propietario (carpeta 700, archivo 600).
-#[cfg(target_os = "macos")]
+// macOS y Linux: solo el usuario propietario (carpeta 700, archivo 600).
+#[cfg(unix)]
 fn protect_path(path: &std::path::Path) -> ResultType<()> {
     use std::os::unix::fs::PermissionsExt;
     let mode = if path.is_dir() { 0o700 } else { 0o600 };

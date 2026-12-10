@@ -552,7 +552,7 @@ impl Connection<'_> {
     ) {
         // No backend enrollment contract has been validated. Never authenticate a peer
         // on the basis of a local password, config flag, click or switch UUID.
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         if !crate::asopo_host::is_enrolled() { return; }
         // The admission place stays held while the transport drains, unless a newer
         // connection needs it.
@@ -1242,7 +1242,7 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
-                    #[cfg(any(windows, target_os = "macos"))]
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     if !crate::asopo_host::is_enrolled() {
                         conn.on_close("Asopo Host service authority revoked", true).await;
                         break;
@@ -1948,9 +1948,9 @@ impl Connection<'_> {
     // Returns whether this connection should be kept alive.
     // `true` does not necessarily mean authorization succeeded (e.g. REQUIRE_2FA case).
     async fn send_logon_response_and_keep_alive(&mut self) -> bool {
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         if !crate::asopo_host::receiver_authorized() { return false; }
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         if crate::asopo_host::ENABLED && !self.authorized {
             // Password is mandatory even for recent sessions, local approval or
             // switch-side paths. Reuse upstream challenge/hash verification.
@@ -3305,7 +3305,7 @@ impl Connection<'_> {
                 }
             }
         } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             if crate::asopo_host::ENABLED { return false; }
             #[cfg(feature = "flutter")]
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -4167,7 +4167,7 @@ impl Connection<'_> {
                     #[cfg(feature = "flutter")]
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(misc::Union::SwitchSidesRequest(s)) => {
-                        #[cfg(any(windows, target_os = "macos"))]
+                        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                         if crate::asopo_host::ENABLED { return false; }
                         if let Ok(uuid) = uuid::Uuid::from_slice(&s.uuid.to_vec()[..]) {
                             if crate::server::insert_pending_switch_sides_uuid(

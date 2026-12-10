@@ -24,6 +24,21 @@ pub fn receiver_authorized() -> bool {
     crate::platform::is_installed() && crate::platform::macos::is_installed_daemon(false)
 }
 
+/// Linux: el ejecutable es el instalado por el paquete (/usr/share/asopo-host/asopo-host) y la unidad
+/// systemd asopo-host.service es de root y nadie mas puede escribirla. El receptor (--server) corre en la
+/// sesion del usuario, lanzado por el servicio de root, como en RustDesk.
+#[cfg(target_os = "linux")]
+pub fn receiver_authorized() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let exe_ok = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())
+        .map(|p| p == std::path::Path::new(LINUX_EXE)).unwrap_or(false);
+    let unit_ok = ["/usr/lib/systemd/system/asopo-host.service", "/etc/systemd/system/asopo-host.service"].iter()
+        .any(|u| std::fs::symlink_metadata(u).map(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0).unwrap_or(false));
+    exe_ok && unit_ok
+}
+#[cfg(target_os = "linux")]
+pub const LINUX_EXE: &str = "/usr/share/asopo-host/asopo-host";
+
 pub fn is_enrolled() -> bool {
     receiver_authorized() && config::Config::has_persisted_local_permanent_password()
 }
@@ -57,8 +72,13 @@ pub fn reject_cli(args: impl Iterator<Item = String>) -> bool {
     })
 }
 
+#[cfg(target_os = "linux")]
+pub const APP_NAME_PLATFORM: &str = "asopo-host";
+#[cfg(not(target_os = "linux"))]
+pub const APP_NAME_PLATFORM: &str = "Asopo Host";
+
 pub fn configure() {
-    *config::APP_NAME.write().unwrap() = "Asopo Host".to_owned();
+    *config::APP_NAME.write().unwrap() = APP_NAME_PLATFORM.to_owned();
     config::HARD_SETTINGS.write().unwrap().insert("conn-type".into(), "incoming".into());
     config::OVERWRITE_LOCAL_SETTINGS.write().unwrap().insert("lang".into(), "es".into());
     *config::EXE_RENDEZVOUS_SERVER.write().unwrap() = SERVER.to_owned();
@@ -73,6 +93,9 @@ pub fn configure() {
         ("enable-lan-discovery", "N"),
         ("direct-server", "N"),
     ] { settings.insert(name.into(), value.into()); }
+    // Linux: en Wayland la captura por DRM permite atender sin que el usuario acepte el aviso del portal.
+    #[cfg(target_os = "linux")]
+    settings.insert("allow-drm-capture".into(), "Y".into());
     drop(settings);
     // Asopo 20261207: el menu de la bandeja no ofrece «Detener servicio» (deshabilitar cierre).
     config::BUILTIN_SETTINGS.write().unwrap().insert(base::config::keys::OPTION_HIDE_STOP_SERVICE.into(), "Y".into());
@@ -102,6 +125,6 @@ mod tests {
         assert_eq!(config::Config::get_option("verification-method"), "use-permanent-password");
         assert!(config::is_incoming_only());
         assert_eq!(crate::ui_interface::get_builtin_option(base::config::keys::OPTION_HIDE_STOP_SERVICE), "Y");
-        assert_eq!(*config::APP_NAME.read().unwrap(), "Asopo Host");
+        assert_eq!(*config::APP_NAME.read().unwrap(), APP_NAME_PLATFORM);
     }
 }

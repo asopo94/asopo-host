@@ -61,7 +61,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget build(BuildContext context) {
     super.build(context);
     final isIncomingOnly = bind.isIncomingOnly();
-    if (isWindows || isMacOS) return buildAsopoHost(context);
+    if (isWindows || isMacOS || isLinux) return buildAsopoHost(context);
     return _buildBlock(
         child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,8 +159,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Future<void> provisionAsopoHost() async {
     if (!await _asopoAskTechKey()) return;
     if (!mounted) return;
-    // macOS: el alta del equipo exige la contraseña de un administrador del Mac.
-    if (isMacOS && !await bind.mainCheckSuperUserPermission()) return;
+    // macOS y Linux: el alta del equipo exige la contraseña de un administrador del equipo.
+    if ((isMacOS || isLinux) && !await bind.mainCheckSuperUserPermission()) return;
     if (!mounted) return;
     String secret = await bind.mainGetCommon(key: 'asopo-host-new-secret');
     if (!mounted) return;

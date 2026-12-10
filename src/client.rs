@@ -433,7 +433,7 @@ impl Client {
         (i32, String),
         bool,
     )> {
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         if crate::asopo_host::ENABLED { bail!("Asopo Host solo recibe asistencia"); }
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");

@@ -43,11 +43,11 @@ fn finish_macos_update(result: hbb_common::ResultType<()>) -> Option<CoreMainAct
 /// If it returns [`Some`], the action determines whether to start the UI or report failure.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn core_main() -> Option<CoreMainAction> {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if crate::asopo_host::reject_cli(std::env::args().skip(1)) {
         return Some(CoreMainAction::ExitFailure(hbb_common::anyhow::anyhow!("Asopo Host: operación no permitida")));
     }
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if std::env::args_os().skip(1).any(|a| a == "--server") && !crate::asopo_host::receiver_authorized() {
         return Some(CoreMainAction::ExitFailure(hbb_common::anyhow::anyhow!("Asopo Host: servidor fuera del servicio autorizado")));
     }
@@ -76,7 +76,7 @@ pub fn core_main() -> Option<CoreMainAction> {
     }
     #[cfg(not(all(target_os = "linux", feature = "drm")))]
     crate::load_custom_client();
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     crate::asopo_host::configure();
     #[cfg(windows)]
     if !crate::platform::windows::bootstrap() {

@@ -1,19 +1,11 @@
 [Desktop Entry]
-Name=RustDesk
-GenericName=Remote Desktop
-Comment=Remote Desktop
-Exec=rustdesk %u
-Icon=rustdesk
+Name=Asopo Host
+GenericName=Asistencia remota
+Comment=Asistencia remota de Informática Asopo
+Exec=asopo-host
+Icon=asopo-host
 Terminal=false
 Type=Application
 StartupNotify=true
 Categories=Network;RemoteAccess;GTK;
-Keywords=internet;linux;dart;rust;remote-control;p2p;teamviewer;rust-lang;rdp;remote-desktop;vnc;
-Actions=new-window;
-StartupWMClass=rustdesk
-
-X-Desktop-File-Install-Version=0.23
-
-[Desktop Action new-window]
-Name=Open a New Window
-Exec=rustdesk %u
+StartupWMClass=asopo-host
