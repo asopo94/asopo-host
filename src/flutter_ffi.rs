@@ -2754,7 +2754,7 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if key == "asopo-host-new-secret" || key == "asopo-host-provisioned" {
         return crate::ipc::get_config(&key).ok().flatten().unwrap_or_default();
     }
