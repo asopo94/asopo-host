@@ -1,10 +1,13 @@
-# Asopo Host para Linux (derivado AGPL de RustDesk). Paquete .deb x86_64 para Ubuntu 24.04/26.04 con escritorio.
-name: Asopo Host Linux
+# Asopo Host para Linux (derivado AGPL de RustDesk). Paquete .deb ARM64 para Ubuntu 24.04/26.04 con escritorio.
+name: Asopo Host Linux ARM64
 on:
   workflow_dispatch:
   push:
-    branches: [linux-f1]
+    branches: [linux-arm64-f1]
     paths-ignore: ['**.md']
+permissions:
+  contents: read
+  actions: read
 concurrency:
   group: asopo-linux-${{ github.ref }}
   cancel-in-progress: true
@@ -62,7 +65,7 @@ env:
 # the cache token to the build steps. Other workflow runs can write those caches, so a published
 # binary must not be built from one. CI runs keep them. There is no rust-cache here: its ~2 GB
 # entries rarely hit within the repository's 10 GB cache limit and evicted everything else.
-  ASOPO_HOST_API_KEY: "${{ secrets.ASOPO_HOST_API_KEY }}"
+  UPLOAD_ARTIFACT: "true"
 jobs:
   generate-bridge:
     uses: ./.github/workflows/bridge.yml
@@ -73,20 +76,23 @@ jobs:
     needs: [generate-bridge]
     name: Asopo Host linux ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.on }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        # use a high level qemu-user-static
         job:
           - {
-              arch: x86_64,
-              target: x86_64-unknown-linux-gnu,
+              arch: aarch64,
+              target: aarch64-unknown-linux-gnu,
               distro: ubuntu18.04,
-              on: ubuntu-22.04,
-              deb_arch: amd64,
-              vcpkg-triplet: x64-linux,
+              on: ubuntu-22.04-arm,
+              deb_arch: arm64,
+              vcpkg-triplet: arm64-linux,
             }
     steps:
+      - name: Check native builder
+        run: test "$(uname -m)" = aarch64 && test "$(dpkg --print-architecture)" = arm64
+
       - name: Maximize build space
         run: |
           sudo rm -rf /opt/ghc
@@ -140,6 +146,13 @@ jobs:
           path: ./
 
       # vcpkg 2026.07.29's SPDX scripts require CMake 4.3+, but this ARM64 runner selects CMake 3.31.
+      - name: Install CMake for vcpkg on Linux ARM64
+        run: |
+          python3 -m pip install --user "cmake==${VCPKG_CMAKE_VERSION}"
+          user_base="$(python3 -m site --user-base)"
+          "${user_base}/bin/cmake" --version
+          echo "${user_base}/bin" >> "${GITHUB_PATH}"
+
       - name: Setup vcpkg with Github Actions binary cache
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
@@ -198,6 +211,8 @@ jobs:
         name: Build rustdesk
         id: vcpkg
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
+        env:
+          ASOPO_HOST_API_KEY: ${{ secrets.ASOPO_HOST_API_KEY }}
         with:
           arch: ${{ matrix.job.arch }}
           distro: ${{ matrix.job.distro }}
@@ -251,6 +266,7 @@ jobs:
             ls -l ./
             tree -L 3 /opt/artifacts/vcpkg/installed
           run: |
+            test -n "${ASOPO_HOST_API_KEY:-}" || exit 1
             # disable git safe.directory
             git config --global --add safe.directory "*"
             # rust
@@ -385,6 +401,8 @@ jobs:
             exit 1
           fi
           deb="${debs[0]}"
+          test "$(dpkg-deb -f "$deb" Package)" = asopo-host
+          test "$(dpkg-deb -f "$deb" Architecture)" = arm64
           contents="$(dpkg -c "$deb")"
           if [[ ! "$contents" =~ usr/lib/rustdesk/libdrmtap\.so\.0\.[0-9]+\.[0-9]+ ]]; then
             echo "::error::$deb has no versioned libdrmtap.so.0.x.y"
@@ -395,6 +413,12 @@ jobs:
             exit 1
           fi
           rm -rf /tmp/deb && dpkg-deb -R "$deb" /tmp/deb
+          cdroot=/tmp/deb/usr/share/asopo-host
+          test -x "$cdroot/asopo-host"
+          test -s "$cdroot/files/systemd/asopo-host.service"
+          for elf in "$cdroot/asopo-host" "$cdroot/lib/librustdesk.so" "$cdroot/lib/libflutter_linux_gtk.so" /tmp/deb/usr/lib/rustdesk/libdrmtap.so.0; do
+            LC_ALL=C readelf -h "$elf" | grep -Eq 'Machine: +AArch64'
+          done
           if ! grep -qF /usr/lib/rustdesk/libdrmtap.so.0 /tmp/deb/usr/share/asopo-host/lib/librustdesk.so; then
             echo "::error::$deb was not built with the drm feature"
             exit 1
@@ -407,7 +431,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$ARTIFACT_KEY"
-          f=$(ls asopo-host-*-x86_64.deb)
+          f=$(ls asopo-host-*-aarch64.deb)
           sha256sum "$f" | tee "$f.sha256"
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$f" -out "$f.enc" -pass env:ARTIFACT_KEY
           rm -f "$f"
@@ -416,6 +440,9 @@ jobs:
       - name: Subir el paquete cifrado
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: asopo-host-linux-x86_64
-          path: asopo-host-*-x86_64.deb.*
+          name: asopo-host-linux-aarch64
+          path: |
+            asopo-host-*-aarch64.deb.enc
+            asopo-host-*-aarch64.deb.sha256
+          if-no-files-found: error
           retention-days: 3
