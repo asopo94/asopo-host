@@ -155,7 +155,11 @@ class ConnectionManagerState extends State<ConnectionManager>
     final mode = asopoNoticeMode(live: live.length, waiting: pending.length,
       desktopRequest: pending.length == 1 && pending.first.type_() == ClientType.remote,
       details: _detailScope != null || chat,
-      attention: live.any((c) => c.incomingVoiceCall || c.inVoiceCall || c.fromSwitch || c.privacyMode));
+      // Client.privacyMode is a permission, not an active event. Keep the
+      // permission in the full panel, not as a reason to expand it.
+      attention: live.any((c) => asopoNeedsAttention(
+          incomingCall: c.incomingVoiceCall, inCall: c.inVoiceCall,
+          fromSwitch: c.fromSwitch)));
     if (mode == AsopoNoticeMode.details) {
       _resizeNotice(chat ? kConnectionManagerWindowSizeOpenChat : kConnectionManagerWindowSizeClosedChat);
       return null;

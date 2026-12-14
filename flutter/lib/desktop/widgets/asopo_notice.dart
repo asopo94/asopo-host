@@ -7,6 +7,9 @@ const asopoAskSize = Size(374, 202);
 
 enum AsopoNoticeMode { idle, request, active, details }
 
+bool asopoNeedsAttention({required bool incomingCall, required bool inCall,
+  required bool fromSwitch}) => incomingCall || inCall || fromSwitch;
+
 AsopoNoticeMode asopoNoticeMode({
   required int live,
   required int waiting,
