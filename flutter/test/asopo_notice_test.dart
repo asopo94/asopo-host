@@ -65,6 +65,18 @@ void main() {
     expect(mode(1,0,attention:true), AsopoNoticeMode.details);
     expect(mode(1,0,details:true), AsopoNoticeMode.details);
   });
+  test('ordinary sessions stay compact; live calls and switch requests expand', () {
+    bool expand(bool incoming, bool call, bool swap) => asopoNeedsAttention(
+      incomingCall: incoming, inCall: call, fromSwitch: swap);
+    expect(expand(false, false, false), isFalse);
+    expect(expand(true, false, false), isTrue);
+    expect(expand(false, true, false), isTrue);
+    expect(expand(false, false, true), isTrue);
+    final code = File('lib/desktop/pages/server_page.dart').readAsStringSync();
+    final decision = code.split('attention: live.any').last.split('if (mode ==').first;
+    expect(decision, contains('asopoNeedsAttention('));
+    expect(decision, isNot(contains('c.privacyMode')));
+  });
   int stops=0, opens=0, accepts=0, moves=0;
   Widget notice(AsopoNoticeMode mode,{int n=1, bool allow=true}) => AsopoNotice(
     mode:mode, count:n, peer:'Soporte · 123 456 789',
