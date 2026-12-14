@@ -2754,6 +2754,9 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    // Asopo 20261214: «Solicitar ayuda» (estado del caso de servicio).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some(v) = crate::asopo_case::get(&key) { return v; }
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if key == "asopo-host-new-secret" || key == "asopo-host-provisioned" {
         return crate::ipc::get_config(&key).ok().flatten().unwrap_or_default();
@@ -2874,6 +2877,9 @@ fn verified_update_artifact_for_release_page_url(
 }
 
 pub fn main_set_common(_key: String, _value: String) {
+    // Asopo 20261214: «Solicitar ayuda» (abrir, consultar o cancelar el caso de servicio).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if crate::asopo_case::set(&_key, &_value) { return; }
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if crate::asopo_host::ENABLED && _key == "install-printer" { return; }
     #[cfg(target_os = "windows")]
