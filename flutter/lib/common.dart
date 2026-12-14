@@ -2870,6 +2870,18 @@ Future<void> onActiveWindowChanged() async {
   print(
       "[MultiWindowHandler] active window changed: ${rustDeskWinManager.getActiveWindows()}");
   if (rustDeskWinManager.getActiveWindows().isEmpty) {
+    // The Mac Host may be receiving sessions in the UI process. The red
+    // button hides its panel; only an explicit Quit should end that process.
+    if (isMacOS &&
+        desktopType == DesktopType.main &&
+        bind.isIncomingOnly() &&
+        bind.mainIsInstalledDaemon(prompt: false)) {
+      // The independent --server already owns its own menu bar icon.
+      if (bind.mainGetCommonSync(key: 'asopo-host-local-receiver') == 'true') {
+        await RdPlatformChannel.instance.showHostMenu();
+      }
+      return;
+    }
     // close all sub windows
     try {
       if (isLinux) {

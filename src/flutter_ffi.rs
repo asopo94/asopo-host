@@ -2837,6 +2837,10 @@ pub fn main_get_common(key: String) -> String {
 }
 
 pub fn main_get_common_sync(key: String) -> SyncReturn<String> {
+    #[cfg(target_os = "macos")]
+    if key == "asopo-host-local-receiver" {
+        return SyncReturn((crate::common::is_main() && crate::common::is_server_running()).to_string());
+    }
     if let Some(args) = key.strip_prefix("resolve-api-server:") {
         let response = match serde_json::from_str::<(String, String)>(args) {
             Ok((api, custom)) => serde_json::json!({"url": crate::get_api_server(api, custom)}),

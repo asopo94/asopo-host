@@ -42,4 +42,9 @@ class RdPlatformChannel {
     assert(isMacOS);
     return _hostMethodChannel.invokeMethod("terminate");
   }
+
+  Future<void> showHostMenu() {
+    assert(isMacOS);
+    return _hostMethodChannel.invokeMethod('showHostMenu');
+  }
 }

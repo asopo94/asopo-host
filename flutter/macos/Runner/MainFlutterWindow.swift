@@ -36,6 +36,31 @@ class RelativeMouseState {
 }
 
 class MainFlutterWindow: NSWindow {
+    private var hostStatusItem: NSStatusItem?
+
+    private func showHostMenu() {
+        guard hostStatusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let icon = NSApp.applicationIconImage.copy() as? NSImage
+        icon?.isTemplate = false
+        icon?.size = NSSize(width: 18, height: 18)
+        item.button?.image = icon
+        item.button?.toolTip = "Asopo Host"
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Abrir Asopo Host", action: #selector(reopenHost), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Salir de Asopo Host", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
+        item.menu = menu
+        hostStatusItem = item
+    }
+
+    @objc private func reopenHost() {
+        NSApp.unhide(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if isMiniaturized { deminiaturize(nil) }
+        makeKeyAndOrderFront(nil)
+    }
+
     private static let fullscreenWorkAreaSizes = NSMapTable<NSWindow, NSValue>(
         keyOptions: [.weakMemory, .objectPointerPersonality],
         valueOptions: .strongMemory
@@ -221,6 +246,9 @@ class MainFlutterWindow: NSWindow {
                     self.setWindowInterfaceMode(window: window,themeName: themeName ?? "light")
                     result(nil)
                     break;
+                case "showHostMenu":
+                    self.showHostMenu()
+                    result(nil)
                 case "terminate":
                     NSApplication.shared.terminate(self)
                     result(nil)
