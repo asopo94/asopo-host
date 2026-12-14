@@ -383,6 +383,8 @@ pub struct Connection<'a> {
     port_forward_address: String,
     tx_to_cm: mpsc::UnboundedSender<ipc::Data>,
     authorized: bool,
+    // Asopo 20261214: el usuario aceptó esta conexión en su pantalla.
+    asopo_click: bool,
     // The place among the unauthorized connections; given back at authorization.
     unauthorized_id: Option<UnauthorizedID>,
     require_2fa: Option<totp_rs::TOTP>,
@@ -550,10 +552,11 @@ impl Connection<'_> {
         meta: super::ConnectionMeta,
         unauthorized: UnauthorizedID,
     ) {
-        // No backend enrollment contract has been validated. Never authenticate a peer
-        // on the basis of a local password, config flag, click or switch UUID.
+        // Asopo 20261214 (orden de Alfonso): sin alta del equipo solo se admite que el usuario acepte
+        // la conexión en su pantalla (ventana de conexión). La contraseña sigue exigiendo el alta y el
+        // receptor del servicio es obligatorio siempre. Sesión reciente y cambio de lado siguen cerrados.
         #[cfg(any(windows, target_os = "macos"))]
-        if !crate::asopo_host::is_enrolled() { return; }
+        if !crate::asopo_host::receiver_authorized() { return; }
         // The admission place stays held while the transport drains, unless a newer
         // connection needs it.
         let is_kcp = meta.is_kcp;
@@ -635,6 +638,7 @@ impl Connection<'_> {
             port_forward_address: "".to_owned(),
             tx_to_cm,
             authorized: false,
+            asopo_click: false,
             unauthorized_id: Some(unauthorized),
             keyboard: Self::permission(keys::OPTION_ENABLE_KEYBOARD, &control_permissions),
             clipboard: Self::permission(keys::OPTION_ENABLE_CLIPBOARD, &control_permissions),
@@ -802,6 +806,8 @@ impl Connection<'_> {
                 Some(data) = rx_from_cm.recv() => {
                     match data {
                         ipc::Data::Authorize => {
+                            // Asopo 20261214: solo la ventana de conexión del usuario envía Authorize.
+                            conn.asopo_click = true;
                             conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
                             conn.trusted_device = None;
                             conn.require_2fa.take();
@@ -1243,7 +1249,7 @@ impl Connection<'_> {
                 }
                 _ = second_timer.tick() => {
                     #[cfg(any(windows, target_os = "macos"))]
-                    if !crate::asopo_host::is_enrolled() {
+                    if !(if conn.asopo_click { crate::asopo_host::receiver_authorized() } else { crate::asopo_host::is_enrolled() }) {
                         conn.on_close("Asopo Host service authority revoked", true).await;
                         break;
                     }
@@ -1951,9 +1957,10 @@ impl Connection<'_> {
         #[cfg(any(windows, target_os = "macos"))]
         if !crate::asopo_host::receiver_authorized() { return false; }
         #[cfg(any(windows, target_os = "macos"))]
-        if crate::asopo_host::ENABLED && !self.authorized {
-            // Password is mandatory even for recent sessions, local approval or
-            // switch-side paths. Reuse upstream challenge/hash verification.
+        if crate::asopo_host::ENABLED && !self.authorized && !self.asopo_click {
+            // Password is mandatory for recent sessions and switch-side paths.
+            // Asopo 20261214: the only exception is local approval in the connection window.
+            // Reuse upstream challenge/hash verification.
             if !crate::asopo_host::is_enrolled() || !self.validate_password(false) {
                 self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG).await;
                 return false;

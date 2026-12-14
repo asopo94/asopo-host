@@ -92,4 +92,6 @@ mod asopo_ssh;
 #[cfg(windows)]
 mod asopo_inventory;
 mod asopo_api;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod asopo_case;
 mod asopo_orders;
