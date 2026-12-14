@@ -203,6 +203,14 @@ class MainFlutterWindow: NSWindow {
         channel.setMethodCallHandler({
             (call, result) -> Void in
                 switch call.method {
+                case "showAsopoNotice":
+                    guard let notice = registrar.view?.window else {
+                        result(false)
+                        return
+                    }
+                    notice.level = .floating
+                    notice.orderFrontRegardless()
+                    result(true)
                 case "setWindowTheme":
                     let arg = call.arguments as! [String: Any]
                     let themeName = arg["themeName"] as? String

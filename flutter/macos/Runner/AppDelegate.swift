@@ -19,6 +19,8 @@ class AppDelegate: FlutterAppDelegate {
     
     override func applicationDidFinishLaunching(_ aNotification: Notification) {
         launched = true;
-        NSApplication.shared.activate(ignoringOtherApps: true);
+        if !CommandLine.arguments.contains("--cm") {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+        }
     }
 }

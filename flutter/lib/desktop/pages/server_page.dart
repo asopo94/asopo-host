@@ -16,6 +16,8 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../widgets/asopo_notice.dart';
+import '../widgets/asopo_notice_window.dart';
 import '../../common.dart';
 import '../../common/widgets/chat_page.dart';
 import '../../models/file_model.dart';
@@ -126,6 +128,93 @@ class ConnectionManagerState extends State<ConnectionManager>
   final RxBool _controlPageBlock = false.obs;
   final RxBool _sidePageBlock = false.obs;
 
+  String? _detailScope;
+  Size? _lastSize;
+  bool _sawSession = false;
+
+  void _resizeNotice(Size size) {
+    if (_lastSize == size) return;
+    _lastSize = size;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _lastSize == size) asopoNoticeWindow.resize(size);
+    });
+  }
+
+  Widget _guardNotice(Widget child) => allowRemoteCMModification()
+      ? child
+      : buildRemoteBlock(child: _buildKeyEventBlock(child),
+          block: _controlPageBlock, mask: false);
+
+  Widget? _notice(ServerModel model) {
+    final live = model.clients.where((c) => !c.disconnected).toList();
+    final pending = live.where((c) => !c.authorized).toList();
+    final chat = context.watch<ChatModel>().isShowCMSidePage;
+    final scope = live.map((c) => '${c.id}:${c.authorized}').join(',');
+    if (live.isNotEmpty) _sawSession = true;
+    if (_detailScope != scope) _detailScope = null;
+    final mode = asopoNoticeMode(live: live.length, waiting: pending.length,
+      desktopRequest: pending.length == 1 && pending.first.type_() == ClientType.remote,
+      details: _detailScope != null || chat,
+      attention: live.any((c) => c.incomingVoiceCall || c.inVoiceCall || c.fromSwitch || c.privacyMode));
+    if (mode == AsopoNoticeMode.details) {
+      _resizeNotice(chat ? kConnectionManagerWindowSizeOpenChat : kConnectionManagerWindowSizeClosedChat);
+      return null;
+    }
+    _resizeNotice(mode == AsopoNoticeMode.request ? asopoAskSize : asopoBarSize);
+    final first = live.isEmpty ? null : live.first;
+    // checkClickTime is asynchronous. Never apply a stale click to the next
+    // connection, or accept a request which was replaced in the meantime.
+    void guarded(VoidCallback act) {
+      if (first == null) return;
+      checkClickTime(first.id, () {
+        if (!mounted) return;
+        final now = model.clients.where((c) => !c.disconnected).toList();
+        if (now.length != live.length || now.map((c) => '${c.id}:${c.authorized}').join(',') != scope) return;
+        for (var i = 0; i < live.length; i++) {
+          if (!identical(live[i], now[i])) return;
+        }
+        act();
+      });
+    }
+    final label = const {
+      ClientType.remote: 'Asistencia en curso', ClientType.file: 'Envío de archivos',
+      ClientType.camera: 'Cámara compartida', ClientType.portForward: 'Túnel remoto activo',
+      ClientType.terminal: 'Terminal remota activa',
+    }[first?.type_()] ?? 'Asistencia en curso';
+    return _guardNotice(AsopoNotice(
+      key: ValueKey(scope), mode: mode, count: live.length, label: label, ended: _sawSession,
+      peer: first == null ? '' : '${first.name} · ${first.peerId}'.replaceAll(RegExp(r'[\r\n\t\u202a-\u202e\u2066-\u2069]'), ' '),
+      onMove: () => windowManager.startDragging(),
+      onDetails: () => guarded(() {
+        model.tabController.jumpToByKey(first!.id.toString());
+        setState(() => _detailScope = scope);
+      }),
+      onStop: () {
+        if (first == null) {
+          if (model.clients.every((c) => c.disconnected)) windowManager.close();
+          return;
+        }
+        guarded(() {
+          for (final client in live) {
+            bind.cmCloseConnection(connId: client.id);
+          }
+        });
+      },
+      onAllow: mode != AsopoNoticeMode.request || model.approveMode == 'password'
+        ? null : () => guarded(() {
+          if (model.approveMode != 'password' && !pending.single.authorized) {
+            model.sendLoginResponse(pending.single, true);
+          }
+        }),
+    ));
+  }
+
+  Future<void> _compact() async {
+    if (gFFI.chatModel.isShowCMSidePage) await gFFI.chatModel.toggleCMSidePage();
+    if (mounted) setState(() => _detailScope = null);
+  }
+
+
   ConnectionManagerState() {
     gFFI.serverModel.tabController.onSelected = (client_id_str) {
       final client_id = int.tryParse(client_id_str);
@@ -175,38 +264,26 @@ class ConnectionManagerState extends State<ConnectionManager>
   @override
   Widget build(BuildContext context) {
     final serverModel = Provider.of<ServerModel>(context);
-    pointerHandler(PointerEvent e) {
-      if (serverModel.cmHiddenTimer != null) {
-        serverModel.cmHiddenTimer!.cancel();
-        serverModel.cmHiddenTimer = null;
-        debugPrint("CM hidden timer has been canceled");
+    final notice = _notice(serverModel);
+    if (notice != null) return notice;
+    return LayoutBuilder(builder: (context, bounds) {
+      // No panel overflow while the window manager is still resizing.
+      if (bounds.maxHeight < 445 || bounds.maxWidth < 270) {
+        return Center(child: Text('Asopo · Detalles de la conexión'));
       }
-    }
-
-    return serverModel.clients.isEmpty
-        ? Column(
-            children: [
-              buildTitleBar(),
-              Expanded(
-                child: Center(
-                  child: Text(translate("Waiting")),
-                ),
-              ),
-            ],
-          )
-        : Listener(
-            onPointerDown: pointerHandler,
-            onPointerMove: pointerHandler,
+      return SizedBox.expand(
             child: DesktopTab(
               showTitle: false,
               showMaximize: false,
-              showMinimize: true,
+              showMinimize: false,
               showClose: true,
               onWindowCloseButton: handleWindowCloseButton,
               controller: serverModel.tabController,
               selectedBorderColor: MyTheme.accent,
               maxLabelWidth: 100,
-              tail: null, //buildScrollJumper(),
+              tail: IconButton(tooltip: 'Volver a la barra',
+                icon: const Icon(Icons.unfold_less_rounded, size: 18),
+                onPressed: _compact),
               tabBuilder: (key, icon, label, themeConf) {
                 final client = serverModel.clients
                     .firstWhereOrNull((client) => client.id.toString() == key);
@@ -274,6 +351,7 @@ class ConnectionManagerState extends State<ConnectionManager>
               ),
             ),
           );
+    });
   }
 
   Widget buildSidePage() {
@@ -1023,7 +1101,6 @@ class _CmControlPanel extends StatelessWidget {
             color: MyTheme.accent,
             onClick: () {
               handleElevate(context);
-              windowManager.minimize();
             },
             icon: Icon(
               Icons.security_rounded,
@@ -1086,7 +1163,6 @@ class _CmControlPanel extends StatelessWidget {
           child: buildButton(context, color: Colors.green[700], onClick: () {
             handleAccept(context);
             handleElevate(context);
-            windowManager.minimize();
           },
               text: 'Accept and Elevate',
               icon: Icon(
@@ -1109,7 +1185,6 @@ class _CmControlPanel extends StatelessWidget {
                       color: MyTheme.accent,
                       onClick: () {
                         handleAccept(context);
-                        windowManager.minimize();
                       },
                       text: 'Accept',
                       textColor: Colors.white,
