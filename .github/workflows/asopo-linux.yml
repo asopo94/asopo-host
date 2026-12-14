@@ -104,6 +104,17 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      # Asopo: numero de compilacion del paquete = fecha UTC del commit y commit corto. build.py lo
+      # pone en el campo Version del .deb (1.5.4-AAAAMMDD.HHMM.commit), asi dos ediciones nunca
+      # comparten numero de version.
+      - name: Numero de compilacion del paquete
+        run: |
+          set -euo pipefail
+          build="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d.%H%M).$(git rev-parse --short=7 HEAD)"
+          [[ "$build" =~ ^[0-9]{8}\.[0-9]{4}\.[0-9a-f]{7}$ ]] || { echo "::error::numero de compilacion inesperado: $build"; exit 1; }
+          echo "ASOPO_DEB_BUILD=$build" >> "$GITHUB_ENV"
+          echo "Numero de compilacion: $build"
+
       - name: Set Swap Space
         uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
         with:
@@ -349,6 +360,7 @@ jobs:
             pushd /workspace
             export CARGO_INCREMENTAL=0
             export DEB_ARCH=${{ matrix.job.deb_arch }}
+            export ASOPO_DEB_BUILD=${{ env.ASOPO_DEB_BUILD }}
             pushd flutter
             case ${{ matrix.job.arch }} in
               aarch64)
@@ -384,6 +396,12 @@ jobs:
             echo "::error::expected one asopo-host-*-${{ matrix.job.arch }}.deb, found ${#debs[@]}: ${debs[*]-none}"
             exit 1
           fi
+          # Asopo: el paquete tiene que llevar el numero de compilacion en su version.
+          pkg_version="$(dpkg-deb -f "${debs[0]}" Version)"
+          case "$pkg_version" in
+            *-"$ASOPO_DEB_BUILD") echo "Version del paquete: $pkg_version" ;;
+            *) echo "::error::el paquete no lleva el numero de compilacion $ASOPO_DEB_BUILD (Version: $pkg_version)"; exit 1 ;;
+          esac
           deb="${debs[0]}"
           contents="$(dpkg -c "$deb")"
           if [[ ! "$contents" =~ usr/lib/rustdesk/libdrmtap\.so\.0\.[0-9]+\.[0-9]+ ]]; then
