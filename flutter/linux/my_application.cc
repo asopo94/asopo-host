@@ -159,8 +159,10 @@ static void my_application_activate(GApplication* application) {
   // bdw->setCustomFrame(true);               // <-- add this line
   int width = 800, height = 600;
   if (gIsConnectionManager) {
-    width = 300;
-    height = 490;
+    // Display the visible indicator without taking focus away from the user.
+    gtk_window_set_focus_on_map(window, FALSE);
+    width = 356;
+    height = 58;
   }
   gtk_window_set_default_size(window, width, height);   // <-- comment this line
   // gtk_widget_show(GTK_WIDGET(window));
