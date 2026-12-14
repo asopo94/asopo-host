@@ -340,6 +340,18 @@ def get_features(args):
     return features
 
 
+def get_deb_version(version):
+    # Asopo: la versión del paquete lleva el número de compilación (ASOPO_DEB_BUILD: fecha UTC y
+    # commit, lo pone el flujo de CI). Dos ediciones distintas no comparten así número de versión:
+    # se distinguen con dpkg -l y apt las trata como actualización. El nombre del .deb no cambia.
+    build = os.environ.get("ASOPO_DEB_BUILD", "").strip()
+    if not build:
+        return version
+    if not re.fullmatch(r"[A-Za-z0-9.+~]+", build):
+        raise Exception("ASOPO_DEB_BUILD no valido: %r" % build)
+    return "%s-%s" % (version, build)
+
+
 def generate_control_file(version):
     control_file_path = "../res/DEBIAN/control"
     system2('/bin/rm -rf %s' % control_file_path)
@@ -355,7 +367,7 @@ Depends: libgtk-3-0t64 | libgtk-3-0, libxcb-randr0, libxdo3 | libxdo4, libxfixes
 Recommends: libayatana-appindicator3-1, libdrm2 (>= 2.4.101), libegl1, libgles2
 Description: Asopo Host - asistencia remota de Informatica Asopo (derivado de RustDesk, AGPL-3.0).
 
-""" % (version, get_deb_arch(), get_deb_extra_depends())
+""" % (get_deb_version(version), get_deb_arch(), get_deb_extra_depends())
     file = open(control_file_path, "w")
     file.write(content)
     file.close()
