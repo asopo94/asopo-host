@@ -78,6 +78,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   Widget buildAsopoHost(BuildContext context) {
     final model = gFFI.serverModel;
+    _asopoCaseStart();
     return FutureBuilder<String>(
       future: bind.mainGetCommon(key: 'asopo-host-provisioned'),
       builder: (context, snapshot) {
@@ -89,6 +90,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           builder: (context, _) => AsopoHostView(
             id: model.serverId.text,
             provisioned: _asopoProvisioned,
+            helpCase: _asopoCase,
+            helpBusy: _asopoCaseBusy,
+            onHelp: _asopoHelpDialog,
+            onCancelHelp: _asopoCancelHelp,
             onProvision: provisionAsopoHost,
             onRefresh: () => setState(() {}),
             onCopyId: () {
@@ -99,6 +104,208 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         );
       },
     );
+  }
+
+  // Asopo 20261214 (orden de Alfonso): «Solicitar ayuda». El caso se abre en la consola; el técnico pide
+  // acceso y el usuario lo acepta en la ventana de conexión. Mientras el caso está abierto se consulta su
+  // estado cada 20 s (quién lo atiende, si se ha cerrado).
+  Map<String, dynamic>? _asopoCase;
+  bool _asopoCaseBusy = false;
+  bool _asopoCaseStarted = false;
+  Timer? _asopoCaseTimer;
+
+  void _asopoCaseStart() {
+    if (_asopoCaseStarted) return;
+    _asopoCaseStarted = true;
+    _asopoCaseTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (AsopoHelpBlock.isOpen(_asopoCase) && !_asopoCaseBusy) _asopoCaseRefresh();
+    });
+    Future.delayed(const Duration(seconds: 3), _asopoCaseRefresh);
+  }
+
+  String _asopoCaseId() =>
+      gFFI.serverModel.serverId.text.replaceAll(RegExp(r'[^0-9]'), '');
+
+  Future<Map<String, dynamic>> _asopoCaseCall(
+      String key, Map<String, dynamic> body) async {
+    body['id'] = _asopoCaseId();
+    await bind.mainSetCommon(key: key, value: jsonEncode(body));
+    for (var i = 0; i < 80; i++) {
+      await Future.delayed(const Duration(milliseconds: 250));
+      Map<String, dynamic> j = {};
+      try {
+        j = Map<String, dynamic>.from(
+            jsonDecode(await bind.mainGetCommon(key: 'asopo-case-state')));
+      } catch (_) {}
+      if (j['busy'] != true) return j;
+    }
+    return {
+      'ok': false,
+      'error': 'El servidor no responde. Inténtelo de nuevo en unos minutos.'
+    };
+  }
+
+  void _asopoCaseApply(Map<String, dynamic> j) {
+    if (j['ok'] == true) {
+      final c = j['caso'];
+      _asopoCase = c is Map ? Map<String, dynamic>.from(c) : null;
+    }
+  }
+
+  Future<void> _asopoCaseRefresh() async {
+    if (!mounted || _asopoCaseBusy || _asopoCaseId().isEmpty) return;
+    _asopoCaseBusy = true;
+    try {
+      _asopoCaseApply(await _asopoCaseCall('asopo-case-refresh', {}));
+    } finally {
+      _asopoCaseBusy = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _asopoCancelHelp() async {
+    if (_asopoCaseBusy) return;
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+              title: const Text('Cancelar solicitud de ayuda'),
+              content: const Text(
+                  '¿Quiere cancelar su solicitud? El técnico dejará de verla en su lista.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('No')),
+                ElevatedButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Cancelar solicitud')),
+              ],
+            ));
+    if (ok != true || !mounted) return;
+    setState(() => _asopoCaseBusy = true);
+    Map<String, dynamic> j = {};
+    try {
+      j = await _asopoCaseCall('asopo-case-cancel', {});
+      _asopoCaseApply(j);
+    } finally {
+      _asopoCaseBusy = false;
+      if (mounted) setState(() {});
+    }
+    if (j['ok'] != true) showToast((j['error'] ?? 'No se pudo cancelar.').toString());
+  }
+
+  Future<void> _asopoHelpDialog() async {
+    if (_asopoCaseBusy) return;
+    if (_asopoCaseId().isEmpty) {
+      showToast('Este equipo todavía no tiene ID. Espere unos segundos.');
+      return;
+    }
+    final name = TextEditingController(
+        text: bind.mainGetLocalOption(key: 'asopo-help-name'));
+    final descr = TextEditingController();
+    final contact = TextEditingController(
+        text: bind.mainGetLocalOption(key: 'asopo-help-contact'));
+    bool busy = false;
+    String error = '';
+    await showDialog<void>(
+        barrierDismissible: false,
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(builder: (context, update) {
+              final valid = name.text.trim().isNotEmpty &&
+                  descr.text.trim().length >= 3;
+              Future<void> send() async {
+                update(() {
+                  busy = true;
+                  error = '';
+                });
+                _asopoCaseBusy = true;
+                Map<String, dynamic> j = {};
+                try {
+                  j = await _asopoCaseCall('asopo-case-open', {
+                    'nombre': name.text.trim(),
+                    'descripcion': descr.text.trim(),
+                    'contacto': contact.text.trim(),
+                  });
+                } finally {
+                  _asopoCaseBusy = false;
+                }
+                if (!dialogContext.mounted) return;
+                if (j['ok'] == true && j['caso'] is Map) {
+                  _asopoCaseApply(j);
+                  bind.mainSetLocalOption(
+                      key: 'asopo-help-name', value: name.text.trim());
+                  bind.mainSetLocalOption(
+                      key: 'asopo-help-contact', value: contact.text.trim());
+                  Navigator.pop(dialogContext);
+                  if (mounted) setState(() {});
+                  showToast('Solicitud enviada · caso nº ${_asopoCase?['num'] ?? ''}');
+                } else {
+                  update(() {
+                    busy = false;
+                    error = (j['error'] ?? 'No se pudo enviar la solicitud.')
+                        .toString();
+                  });
+                }
+              }
+
+              return AlertDialog(
+                title: Row(children: const [
+                  Icon(Icons.support_agent_rounded, color: AsopoBrand.green),
+                  SizedBox(width: 10),
+                  Text('Solicitar ayuda'),
+                ]),
+                content: SizedBox(
+                    width: 440,
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                              'Cuéntenos qué ocurre. Un técnico de Informática Asopo recibirá su solicitud y, cuando vaya a conectarse, aparecerá una ventana en esta pantalla para que usted acepte el acceso.'),
+                          const SizedBox(height: 12),
+                          TextField(
+                              controller: name,
+                              enabled: !busy,
+                              autofocus: name.text.isEmpty,
+                              maxLength: 80,
+                              onChanged: (_) => update(() {}),
+                              decoration: const InputDecoration(
+                                  labelText: 'Su nombre', counterText: '')),
+                          TextField(
+                              controller: descr,
+                              enabled: !busy,
+                              autofocus: name.text.isNotEmpty,
+                              minLines: 3,
+                              maxLines: 6,
+                              maxLength: 1000,
+                              onChanged: (_) => update(() {}),
+                              decoration: const InputDecoration(
+                                  labelText: 'Describa el problema')),
+                          TextField(
+                              controller: contact,
+                              enabled: !busy,
+                              maxLength: 120,
+                              decoration: const InputDecoration(
+                                  labelText:
+                                      'Teléfono o correo de contacto (opcional)',
+                                  counterText: '')),
+                          if (error.isNotEmpty)
+                            Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Text(error,
+                                    style: const TextStyle(
+                                        color: AsopoBrand.red))),
+                        ])),
+                actions: [
+                  TextButton(
+                      onPressed:
+                          busy ? null : () => Navigator.pop(dialogContext),
+                      child: const Text('Cancelar')),
+                  ElevatedButton(
+                      onPressed: !valid || busy ? null : send,
+                      child: Text(busy ? 'Enviando…' : 'Enviar solicitud')),
+                ],
+              );
+            }));
   }
 
   // Asopo Host 20261206 (orden de Alfonso): cambiar la contraseña de acceso pide siempre la clave de técnico.
@@ -1053,6 +1260,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   @override
   void dispose() {
+    _asopoCaseTimer?.cancel();
     _uniLinksSubscription?.cancel();
     Get.delete<RxBool>(tag: 'stop-service');
     _updateTimer?.cancel();

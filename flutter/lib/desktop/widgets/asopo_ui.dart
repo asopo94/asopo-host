@@ -134,10 +134,19 @@ class AsopoHostView extends StatelessWidget {
   final VoidCallback onProvision;
   final VoidCallback onRefresh;
   final VoidCallback onCopyId;
+  // Asopo 20261214 (orden de Alfonso): «Solicitar ayuda» abre un caso de servicio, como en TeamViewer.
+  final Map<String, dynamic>? helpCase;
+  final bool helpBusy;
+  final VoidCallback? onHelp;
+  final VoidCallback? onCancelHelp;
   const AsopoHostView(
       {Key? key,
       required this.id,
       required this.provisioned,
+      this.helpCase,
+      this.helpBusy = false,
+      this.onHelp,
+      this.onCancelHelp,
       required this.onProvision,
       required this.onRefresh,
       required this.onCopyId,
@@ -161,8 +170,8 @@ class AsopoHostView extends StatelessWidget {
     final statusText = provisioned == null
         ? 'Comprobando el estado del equipo…'
         : (ready
-            ? 'Equipo protegido. Solo se puede acceder con la contraseña propia de este equipo.'
-            : 'Acceso sin configurar. Nadie puede conectarse a este equipo hasta completar la configuración.');
+            ? 'Equipo protegido. Se accede con la contraseña propia de este equipo o, sin ella, solo si usted lo acepta en esta pantalla.'
+            : 'Acceso sin configurar. Un técnico solo puede conectarse si usted lo acepta en esta pantalla.');
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const AsopoHeader(
           title: 'Asopo Host',
@@ -207,6 +216,8 @@ class AsopoHostView extends StatelessWidget {
           Text(
               'Indique este número al técnico de Informática Asopo cuando solicite asistencia.',
               style: TextStyle(fontSize: 12.5, color: muted, height: 1.35)),
+          const SizedBox(height: 16),
+          AsopoHelpBlock(helpCase: helpCase, busy: helpBusy, onHelp: onHelp, onCancel: onCancelHelp),
           const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -266,6 +277,101 @@ class AsopoHostView extends StatelessWidget {
         ]),
       ),
     ]);
+  }
+}
+
+/// Asopo 20261214 (orden de Alfonso): «Solicitar ayuda» en la ventana del Host. Sin caso abierto, botón;
+/// con caso abierto, su estado y la explicación de que el técnico pedirá permiso en esta pantalla.
+class AsopoHelpBlock extends StatelessWidget {
+  final Map<String, dynamic>? helpCase;
+  final bool busy;
+  final VoidCallback? onHelp;
+  final VoidCallback? onCancel;
+  const AsopoHelpBlock(
+      {Key? key, this.helpCase, this.busy = false, this.onHelp, this.onCancel})
+      : super(key: key);
+
+  static bool isOpen(Map<String, dynamic>? c) {
+    final st = (c?['state'] ?? '').toString();
+    return st == 'abierto' || st == 'atendiendo';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fg = dark ? Colors.white : AsopoBrand.navy;
+    final muted = dark ? const Color(0xFFAEBBD0) : const Color(0xFF5B6B82);
+    final c = helpCase;
+    final st = (c?['state'] ?? '').toString();
+    final num = (c?['num'] ?? '').toString();
+    final tech = (c?['tech'] ?? '').toString();
+    if (!isOpen(c)) {
+      final ended = {
+        'cerrado': 'cerrado por el técnico',
+        'cancelado': 'cancelado',
+        'caducado': 'caducado'
+      }[st];
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(
+            height: 44,
+            child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AsopoBrand.green,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8))),
+                onPressed: busy ? null : onHelp,
+                icon: const Icon(Icons.support_agent_rounded, size: 20),
+                label: const Text('Solicitar ayuda',
+                    style:
+                        TextStyle(fontSize: 15, fontWeight: FontWeight.w600)))),
+        if (ended != null && num.isNotEmpty)
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Caso nº $num $ended.',
+                  style: TextStyle(fontSize: 12, color: muted))),
+      ]);
+    }
+    final color = st == 'atendiendo' ? AsopoBrand.green : AsopoBrand.blue;
+    const tail =
+        ' Cuando vaya a conectarse aparecerá una ventana en esta pantalla: pulse «Aceptar» para permitir el acceso.';
+    final text = st == 'atendiendo'
+        ? (tech.isEmpty
+                ? 'Un técnico está atendiendo su solicitud.'
+                : 'Le está atendiendo $tech.') +
+            tail
+        : 'Un técnico de Informática Asopo la atenderá en breve.' + tail;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 6, 2),
+      decoration: BoxDecoration(
+          color: color.withOpacity(dark ? 0.18 : 0.10),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withOpacity(0.55))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.support_agent_rounded, size: 18, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text('Solicitud de ayuda enviada · caso nº $num',
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w700, color: fg))),
+        ]),
+        const SizedBox(height: 6),
+        Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Text(text,
+                style: TextStyle(fontSize: 12.5, color: fg, height: 1.35))),
+        Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+                onPressed: busy ? null : onCancel,
+                child: Text('Cancelar solicitud',
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        color: dark ? AsopoBrand.blue : AsopoBrand.navySoft)))),
+      ]),
+    );
   }
 }
 

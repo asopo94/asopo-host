@@ -88,7 +88,8 @@ pub fn configure() {
         ("relay-server", "consola.asopo.es:21117"),
         ("api-server", API), ("key", PUBLIC_KEY),
         ("verification-method", "use-permanent-password"),
-        ("approve-mode", "password"),
+        // Asopo 20261214 (orden de Alfonso): con contraseña o, sin ella, aceptando en pantalla.
+        ("approve-mode", "both"),
         ("allow-auto-update", "N"),
         ("enable-lan-discovery", "N"),
         ("direct-server", "N"),
@@ -123,6 +124,8 @@ mod tests {
         assert_eq!(config::Config::get_rendezvous_server(), format!("{}:21116", SERVER));
         assert_eq!(config::Config::get_option("key"), PUBLIC_KEY);
         assert_eq!(config::Config::get_option("verification-method"), "use-permanent-password");
+        assert!(hbb_common::password_security::approve_mode() == hbb_common::password_security::ApproveMode::Both);
+        assert!(!hbb_common::password_security::hide_cm());
         assert!(config::is_incoming_only());
         assert_eq!(crate::ui_interface::get_builtin_option(base::config::keys::OPTION_HIDE_STOP_SERVICE), "Y");
         assert_eq!(*config::APP_NAME.read().unwrap(), APP_NAME_PLATFORM);
