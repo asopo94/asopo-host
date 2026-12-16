@@ -261,16 +261,26 @@ fn get_res(capturable: PipeWireCapturable) -> Result<(usize, usize), Box<dyn Err
 }
 
 pub struct PipeWireRecorder {
-    buffer: Option<gst::MappedBuffer<gst::buffer::Readable>>,
-    buffer_cropped: Vec<u8>,
-    pix_fmt: String,
-    is_cropped: bool,
     pipeline: gst::Pipeline,
     appsink: AppSink,
+    frames: CapturedFrames,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FrameLayout {
     width: usize,
     height: usize,
-    saved_raw_data: Vec<u8>, // for faster compare and copy
-    dmabuf_frame: Vec<u8>,   // last frame read from a linear DMA-BUF, rows packed to width * 4
+    crop: Option<(u32, u32, u32, u32)>,
+    bgr: bool,
+}
+
+#[derive(Default)]
+struct CapturedFrames {
+    layout: Option<FrameLayout>,
+    buffer: Option<gst::MappedBuffer<gst::buffer::Readable>>,
+    buffer_cropped: Vec<u8>,
+    dmabuf_frame: Vec<u8>,
+    dmabuf_scratch: Vec<u8>,
 }
 
 // Compositors such as niri offer screencast buffers only as DMA-BUF, so the system-memory
@@ -385,14 +395,7 @@ impl PipeWireRecorder {
         Ok(Self {
             pipeline,
             appsink,
-            buffer: None,
-            pix_fmt: "".into(),
-            width: 0,
-            height: 0,
-            buffer_cropped: vec![],
-            is_cropped: false,
-            saved_raw_data: Vec::new(),
-            dmabuf_frame: Vec::new(),
+            frames: CapturedFrames::default(),
         })
     }
 }
@@ -593,9 +596,8 @@ fn is_dmabuf_sample(sample: &gst::Sample) -> bool {
         .map_or(false, |f| f.contains("memory:DMABuf"))
 }
 
-impl PipeWireRecorder {
-    // Same steps as `capture` for system memory, with the frame read through the dmabuf fd.
-    fn capture_dmabuf(&mut self, sample: gst::Sample) -> Result<PixelProvider<'_>, Box<dyn Error>> {
+impl CapturedFrames {
+    fn accept(&mut self, sample: gst::Sample) -> Result<PixelProvider<'_>, Box<dyn Error>> {
         let cap = sample
             .get_caps()
             .ok_or("Failed get caps")?
@@ -603,165 +605,97 @@ impl PipeWireRecorder {
             .ok_or("Failed to get structure")?;
         let w: i32 = cap.get_value("width")?.get_some()?;
         let h: i32 = cap.get_value("height")?.get_some()?;
-        let w = w as usize;
-        let h = h as usize;
-        let drm_format = cap.get::<&str>("drm-format")?;
-        let pix_fmt = drm_format_pix_fmt(drm_format).ok_or_else(|| {
-            GStreamerError(format!("Unsupported DMA-BUF format {:?}", drm_format))
-        })?;
-
+        if w <= 0 || h <= 0 {
+            return Ok(PixelProvider::NONE);
+        }
+        let (w, h) = (w as usize, h as usize);
+        let dma = is_dmabuf_sample(&sample);
+        let format = if dma {
+            drm_format_pix_fmt(cap.get::<&str>("drm-format")?)
+        } else {
+            cap.get::<&str>("format")?
+        };
+        let bgr = match format {
+            Some("BGRx") => true,
+            Some("RGBx") => false,
+            _ => return Err(GStreamerError(format!("Unsupported pixel format {:?}", format)).into()),
+        };
         let buf = sample
             .get_buffer_owned()
             .ok_or_else(|| GStreamerError("Failed to get owned buffer.".into()))?;
-        let mut crop = buf
+        let crop = buf
             .get_meta::<gstreamer_video::VideoCropMeta>()
-            .map(|m| m.get_rect());
-        // only crop if necessary
-        if Some((0, 0, w as u32, h as u32)) == crop {
-            crop = None;
-        }
-        // The compositor sets the crop; one left from an old allocation must not slice past the frame.
-        if let Some(c) = crop.filter(|&c| !crop_fits(c, w, h)) {
-            trace!(
-                "DMA-BUF crop {:?} does not fit {}x{}, dropping it!",
-                c,
-                w,
-                h
-            );
-            return Ok(PixelProvider::NONE);
-        }
-        if !read_linear_dmabuf(&buf, w, h, &mut self.dmabuf_frame)? {
-            return Ok(PixelProvider::NONE);
-        }
-        if let Err(..) = crate::would_block_if_equal(&mut self.saved_raw_data, &self.dmabuf_frame) {
-            return Ok(PixelProvider::NONE);
-        }
-        let (width, height, data) = if let Some((x_off, y_off, w_crop, h_crop)) = crop {
-            let x_off = x_off as usize;
-            let y_off = y_off as usize;
-            let w_crop = w_crop as usize;
-            let h_crop = h_crop as usize;
-            self.buffer_cropped.clear();
-            // BGRx is 4 bytes per pixel
-            self.buffer_cropped.reserve(w_crop * h_crop * 4);
-            for y in y_off..(y_off + h_crop) {
-                let i = 4 * (w * y + x_off);
-                self.buffer_cropped
-                    .extend(&self.dmabuf_frame[i..i + 4 * w_crop]);
+            .map(|m| m.get_rect())
+            .filter(|&c| c != (0, 0, w as u32, h as u32));
+        if let Some(c) = crop {
+            if c.2 == 0 || c.3 == 0 || !crop_fits(c, w, h) {
+                return Ok(PixelProvider::NONE);
             }
-            (w_crop, h_crop, self.buffer_cropped.as_slice())
-        } else {
-            (w, h, self.dmabuf_frame.as_slice())
+        }
+        let layout = FrameLayout {
+            width: w,
+            height: h,
+            crop,
+            bgr,
         };
-        match pix_fmt {
-            "BGRx" => Ok(PixelProvider::BGR0(width, height, data)),
-            "RGBx" => Ok(PixelProvider::RGB0(width, height, data)),
-            _ => Err(Box::new(GStreamerError(format!(
-                "Unreachable! Unknown pix_fmt, {}",
-                pix_fmt
-            )))),
+        let same_layout = self.layout == Some(layout);
+        let data = if dma {
+            // Return the compositor's DMA-BUF promptly. Swap the two packed
+            // vectors instead of copying every changed frame a second time.
+            if !read_linear_dmabuf(&buf, w, h, &mut self.dmabuf_scratch)? {
+                return Ok(PixelProvider::NONE);
+            }
+            if same_layout && self.buffer.is_none() && self.dmabuf_scratch == self.dmabuf_frame {
+                return Ok(PixelProvider::NONE);
+            }
+            self.buffer = None;
+            std::mem::swap(&mut self.dmabuf_frame, &mut self.dmabuf_scratch);
+            self.dmabuf_frame.as_slice()
+        } else {
+            let mapped = buf
+                .into_mapped_buffer_readable()
+                .map_err(|_| GStreamerError("Failed to map buffer.".into()))?;
+            // A buffer from before renegotiation can arrive with new caps
+            // (pipewire#985). Do not replay the old frame or poison history.
+            if w.checked_mul(h).and_then(|n| n.checked_mul(4)) != Some(mapped.as_slice().len()) {
+                return Ok(PixelProvider::NONE);
+            }
+            // The system-memory pipeline uses always-copy. The owned readable
+            // mapping already retained for delivery is also our comparison image.
+            if same_layout
+                && self.buffer.as_ref().map(|b| b.as_slice()) == Some(mapped.as_slice())
+            {
+                return Ok(PixelProvider::NONE);
+            }
+            self.buffer.insert(mapped).as_slice()
+        };
+        self.layout = Some(layout);
+        let (width, height, data) = if let Some((x, y, cw, ch)) = crop {
+            let (cw, ch) = (cw as usize, ch as usize);
+            let start = 4 * (y as usize * w + x as usize);
+            if !pack_rows(data, start, 4 * w, 4 * cw, ch, &mut self.buffer_cropped) {
+                return Ok(PixelProvider::NONE);
+            }
+            (cw, ch, self.buffer_cropped.as_slice())
+        } else {
+            (w, h, data)
+        };
+        if bgr {
+            Ok(PixelProvider::BGR0(width, height, data))
+        } else {
+            Ok(PixelProvider::RGB0(width, height, data))
         }
     }
 }
 
 impl Recorder for PipeWireRecorder {
     fn capture(&mut self, timeout_ms: u64) -> Result<PixelProvider<'_>, Box<dyn Error>> {
-        if let Some(sample) = self
+        match self
             .appsink
             .try_pull_sample(gst::ClockTime::from_mseconds(timeout_ms))
         {
-            if is_dmabuf_sample(&sample) {
-                return self.capture_dmabuf(sample);
-            }
-            let cap = sample
-                .get_caps()
-                .ok_or("Failed get caps")?
-                .get_structure(0)
-                .ok_or("Failed to get structure")?;
-            let w: i32 = cap.get_value("width")?.get_some()?;
-            let h: i32 = cap.get_value("height")?.get_some()?;
-            let w = w as usize;
-            let h = h as usize;
-            self.pix_fmt = cap
-                .get::<&str>("format")?
-                .ok_or("Failed to get pixel format")?
-                .to_string();
-
-            let buf = sample
-                .get_buffer_owned()
-                .ok_or_else(|| GStreamerError("Failed to get owned buffer.".into()))?;
-            let mut crop = buf
-                .get_meta::<gstreamer_video::VideoCropMeta>()
-                .map(|m| m.get_rect());
-            // only crop if necessary
-            if Some((0, 0, w as u32, h as u32)) == crop {
-                crop = None;
-            }
-            let buf = buf
-                .into_mapped_buffer_readable()
-                .map_err(|_| GStreamerError("Failed to map buffer.".into()))?;
-            if let Err(..) = crate::would_block_if_equal(&mut self.saved_raw_data, buf.as_slice()) {
-                return Ok(PixelProvider::NONE);
-            }
-            let buf_size = buf.get_size();
-            // BGRx is 4 bytes per pixel
-            if buf_size != (w * h * 4) {
-                // for some reason the width and height of the caps do not guarantee correct buffer
-                // size, so ignore those buffers, see:
-                // https://gitlab.freedesktop.org/pipewire/pipewire/-/issues/985
-                trace!(
-                    "Size of mapped buffer: {} does NOT match size of capturable {}x{}@BGRx, \
-                    dropping it!",
-                    buf_size,
-                    w,
-                    h
-                );
-            } else {
-                // Copy region specified by crop into self.buffer_cropped
-                // TODO: Figure out if ffmpeg provides a zero copy alternative
-                if let Some((x_off, y_off, w_crop, h_crop)) = crop {
-                    let x_off = x_off as usize;
-                    let y_off = y_off as usize;
-                    let w_crop = w_crop as usize;
-                    let h_crop = h_crop as usize;
-                    self.buffer_cropped.clear();
-                    let data = buf.as_slice();
-                    // BGRx is 4 bytes per pixel
-                    self.buffer_cropped.reserve(w_crop * h_crop * 4);
-                    for y in y_off..(y_off + h_crop) {
-                        let i = 4 * (w * y + x_off);
-                        self.buffer_cropped.extend(&data[i..i + 4 * w_crop]);
-                    }
-                    self.width = w_crop;
-                    self.height = h_crop;
-                } else {
-                    self.width = w;
-                    self.height = h;
-                }
-                self.is_cropped = crop.is_some();
-                self.buffer = Some(buf);
-            }
-        } else {
-            return Ok(PixelProvider::NONE);
-        }
-        if self.buffer.is_none() {
-            return Err(Box::new(GStreamerError("No buffer available!".into())));
-        }
-        let buf = if self.is_cropped {
-            self.buffer_cropped.as_slice()
-        } else {
-            self.buffer
-                .as_ref()
-                .ok_or("Failed to get buffer as ref")?
-                .as_slice()
-        };
-        match self.pix_fmt.as_str() {
-            "BGRx" => Ok(PixelProvider::BGR0(self.width, self.height, buf)),
-            "RGBx" => Ok(PixelProvider::RGB0(self.width, self.height, buf)),
-            _ => Err(Box::new(GStreamerError(format!(
-                "Unreachable! Unknown pix_fmt, {}",
-                &self.pix_fmt
-            )))),
+            Some(sample) => self.frames.accept(sample),
+            None => Ok(PixelProvider::NONE),
         }
     }
 }
@@ -2003,7 +1937,7 @@ fn fill_multi_matched_positions_cursor(
                         && wd.height as usize == d.0.physical_size.1
                     {
                         mouse_move_to_(&mouse_move_to, get_cursor_pos, wd.x + 8, wd.y + 8);
-                        rec.saved_raw_data.clear();
+                        rec.frames.layout = None;
                         match rec.capture(CAPTURE_TIMEOUT_MS) {
                             Ok(PixelProvider::BGR0(_, _, data2)) if is_bgr => {
                                 if compare_left_up_corner(w, &first_buf, data2) {
@@ -2114,6 +2048,32 @@ fn sort_streams(
 #[cfg(test)]
 mod tests {
     use super::{corrected_origin, drm_format_pix_fmt, pack_rows, WaylandDisplayInfo};
+
+    #[test]
+    fn screen_updates_follow_crop_changes_and_skip_stale_buffers() {
+        use super::{gst, CapturedFrames, PixelProvider};
+        gst::init().unwrap();
+        let sample = |bytes: Vec<u8>, x: u32| {
+            let caps = gst::Caps::builder("video/x-raw")
+                .field("format", &"BGRx")
+                .field("width", &2i32)
+                .field("height", &1i32)
+                .build();
+            let mut buf = gst::Buffer::from_mut_slice(bytes);
+            gstreamer_video::VideoCropMeta::add(buf.get_mut().unwrap(), (x, 0, 1, 1));
+            gst::Sample::builder().buffer(&buf).caps(&caps).build()
+        };
+        let mut frames = CapturedFrames::default();
+        let pixels = vec![1, 2, 3, 0, 4, 5, 6, 0];
+        for (x, expected) in [(0, 1), (1, 4), (0, 1)] {
+            let frame = frames.accept(sample(pixels.clone(), x)).unwrap();
+            assert!(matches!(frame, PixelProvider::BGR0(1, 1, data) if data[0] == expected));
+            for stale in [vec![0; 4], pixels.clone()] {
+                let frame = frames.accept(sample(stale, x)).unwrap();
+                assert!(matches!(frame, PixelProvider::NONE));
+            }
+        }
+    }
 
     #[test]
     fn a_strided_dmabuf_frame_comes_out_as_packed_rows() {
