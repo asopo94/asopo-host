@@ -971,6 +971,35 @@ pub fn base_bitrate(width: u32, height: u32) -> u32 {
 }
 
 pub fn codec_thread_num(limit: usize) -> usize {
+    codec_threads(limit, false)
+}
+
+// Even an idle 4 GiB desktop has less than 4 GiB *available*. Let the Linux
+// VP9 encoder use a second worker there, never exceeding the CPU/load budget.
+// Keep the original cap for decoders and all other codecs.
+fn memory_thread_cap(available_gib: usize, vp9_encoder: bool) -> usize {
+    let cap = available_gib / 2;
+    if cfg!(target_os = "linux") && vp9_encoder && available_gib >= 2 {
+        cap.max(2)
+    } else {
+        cap
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn vp9_memory_budget_only_relaxes_the_single_worker_case() {
+    for available in 0..=32 {
+        assert_eq!(memory_thread_cap(available, false), available / 2);
+        let expected = match available {
+            2 | 3 => 2,
+            _ => available / 2,
+        };
+        assert_eq!(memory_thread_cap(available, true), expected);
+    }
+}
+
+pub(super) fn codec_threads(limit: usize, vp9_encoder: bool) -> usize {
     let max: usize = num_cpus::get();
     let mut res;
     let info;
@@ -997,7 +1026,7 @@ pub fn codec_thread_num(limit: usize) -> usize {
         res = (((max as f64) - avg.one) * 0.5).round() as usize;
     }
     res = std::cmp::min(res, max / 2);
-    res = std::cmp::min(res, memory as usize / 2);
+    res = std::cmp::min(res, memory_thread_cap(memory as usize, vp9_encoder));
     //  Use common thread count
     res = match res {
         _ if res >= 64 => 64,
