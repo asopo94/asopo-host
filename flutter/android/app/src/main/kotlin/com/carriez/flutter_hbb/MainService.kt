@@ -207,6 +207,36 @@ class MainService : Service() {
 
     private var reuseVirtualDisplay = Build.VERSION.SDK_INT > 33
 
+    // Asopo 20261223: con la pantalla quieta Android no compone fotogramas nuevos y el primero llega antes
+    // de isStart, así que la imagen no llegaba nunca. Se guarda el último fotograma (solo en serviceHandler)
+    // y se reenvía cada medio segundo mientras dure la captura.
+    private val frameRepeatMs = 500L
+    private var lastFrame: ByteBuffer? = null
+    private var lastFramePushAt = 0L
+    private val frameRepeater = object : Runnable {
+        override fun run() {
+            if (!isStart) return
+            val frame = lastFrame
+            val now = SystemClock.uptimeMillis()
+            if (frame != null && now - lastFramePushAt >= frameRepeatMs) {
+                frame.rewind()
+                FFI.onVideoFrameUpdate(frame)
+                lastFramePushAt = now
+            }
+            serviceHandler?.postDelayed(this, frameRepeatMs)
+        }
+    }
+
+    private fun keepFrame(src: ByteBuffer): ByteBuffer {
+        val size = src.remaining()
+        val dst = lastFrame?.takeIf { it.capacity() == size }
+            ?: ByteBuffer.allocateDirect(size).also { lastFrame = it }
+        dst.clear()
+        dst.put(src)
+        dst.rewind()
+        return dst
+    }
+
     // video
     private var mediaProjection: MediaProjection? = null
     private var mediaProjectionCallback: MediaProjection.Callback? = null
@@ -362,7 +392,16 @@ class MainService : Service() {
                 requestMediaProjection()
             }
         }
-        return START_NOT_STICKY // don't use sticky (auto restart), the new service (from auto restart) will lose control
+        // Asopo 20261223: servicio desatendido. Si el sistema lo reinicia, vuelve a registrarse y pide de nuevo
+        // la captura (Android <= 9 la concede sola si se marcó «No volver a mostrar»).
+        if (intent == null) {
+            Log.d(logTag, "service restarted by system, requesting media projection again")
+            FFI.startService()
+            if (mediaProjection == null) {
+                requestMediaProjection()
+            }
+        }
+        return START_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -405,11 +444,15 @@ class MainService : Service() {
                         try {
                             // If not call acquireLatestImage, listener will not be called again
                             imageReader.acquireLatestImage().use { image ->
-                                if (image == null || !isStart) return@setOnImageAvailableListener
+                                if (image == null) return@setOnImageAvailableListener
                                 val planes = image.planes
                                 val buffer = planes[0].buffer
                                 buffer.rewind()
-                                FFI.onVideoFrameUpdate(buffer)
+                                // Asopo 20261223: se guarda también antes de isStart para reenviarlo.
+                                val frame = keepFrame(buffer)
+                                if (!isStart) return@setOnImageAvailableListener
+                                FFI.onVideoFrameUpdate(frame)
+                                lastFramePushAt = SystemClock.uptimeMillis()
                             }
                         } catch (ignored: java.lang.Exception) {
                         }
@@ -611,6 +654,9 @@ class MainService : Service() {
         checkMediaPermission()
         _isStart = true
         FFI.setFrameRawEnable("video",true)
+        // Asopo 20261223: la primera imagen llega aunque la pantalla no cambie.
+        serviceHandler?.removeCallbacks(frameRepeater)
+        serviceHandler?.post(frameRepeater)
         MainActivity.rdClipboardManager?.setCaptureStarted(_isStart)
         return true
     }
@@ -645,10 +691,24 @@ class MainService : Service() {
         } else {
             virtualDisplay?.release()
         }
-        // suface needs to be release after `imageReader.close()` to imageReader access released surface
-        // https://github.com/rustdesk/rustdesk/issues/4118#issuecomment-1515666629
-        imageReader?.close()
+        // Asopo 20261223: el lector se cierra en el hilo que lo lee (serviceHandler), para no copiar un
+        // fotograma ya liberado; la superficie se libera después del lector, como antes (rustdesk#4118).
+        serviceHandler?.removeCallbacks(frameRepeater)
+        val closingReader = imageReader
+        val closingSurface = surface
         imageReader = null
+        surface = null
+        val closingHandler = serviceHandler
+        if (closingHandler != null) {
+            closingHandler.post {
+                lastFrame = null
+                closingReader?.close()
+                closingSurface?.release()
+            }
+        } else {
+            closingReader?.close()
+            closingSurface?.release()
+        }
         videoEncoder?.let {
             it.signalEndOfInputStream()
             it.stop()
@@ -658,9 +718,7 @@ class MainService : Service() {
             virtualDisplay = null
         }
         videoEncoder = null
-        // suface needs to be release after `imageReader.close()` to imageReader access released surface
-        // https://github.com/rustdesk/rustdesk/issues/4118#issuecomment-1515666629
-        surface?.release()
+        // Asopo 20261223: superficie liberada arriba, tras cerrar el lector en serviceHandler.
 
         // release audio
         stopMicrophoneCapture {

@@ -28,8 +28,9 @@ class BootReceiver : BroadcastReceiver() {
             }
             // check pre-permission
             if (!XXPermissions.isGranted(context, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, SYSTEM_ALERT_WINDOW)){
-                Log.d(logTag, "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS or SYSTEM_ALERT_WINDOW is not granted")
-                return
+                // Asopo 20261223: arrancar igualmente; Android 8 permite iniciar el servicio en primer plano
+                // desde BOOT_COMPLETED y estos permisos no son necesarios para recibir asistencia.
+                Log.d(logTag, "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS or SYSTEM_ALERT_WINDOW is not granted, starting anyway")
             }
 
             val it = Intent(context, MainService::class.java).apply {

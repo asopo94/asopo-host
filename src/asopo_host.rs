@@ -86,6 +86,10 @@ pub fn configure() {
     *config::APP_NAME.write().unwrap() = APP_NAME_PLATFORM.to_owned();
     config::HARD_SETTINGS.write().unwrap().insert("conn-type".into(), "incoming".into());
     config::OVERWRITE_LOCAL_SETTINGS.write().unwrap().insert("lang".into(), "es".into());
+    // Asopo 20261223 (Android): sin icono flotante; en una máquina de venta lo tocaría el cliente y
+    // ofrece «Detener servicio».
+    #[cfg(target_os = "android")]
+    config::OVERWRITE_LOCAL_SETTINGS.write().unwrap().insert("disable-floating-window".into(), "Y".into());
     *config::EXE_RENDEZVOUS_SERVER.write().unwrap() = SERVER.to_owned();
     let mut settings = config::OVERWRITE_SETTINGS.write().unwrap();
     for (name, value) in [
