@@ -258,7 +258,7 @@ jobs:
         shell: bash
         env:
           ASOPO_EMU_PASSWORD: ${{ secrets.ASOPO_EMU_PASSWORD }}
-          TEST_MINUTES: "25"
+          TEST_MINUTES: "15"
         run: bash .github/scripts/asopo-emu.sh
       - name: Encrypt results
         if: always()

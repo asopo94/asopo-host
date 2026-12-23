@@ -71,13 +71,24 @@ adb shell dumpsys activity services $PKG > "$R/services-2.txt" 2>&1
 step "selector de carpetas desde la app (Cambiar ruta)"
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
 adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 8; shot h1-app
-if tap h1-app text 'Cambiar ruta'; then shot p1-selector; else adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1; adb shell am start -a android.intent.action.OPEN_DOCUMENT_TREE >/dev/null 2>&1; sleep 5; shot p1-selector; fi
+tap h1-app any 'Compartir pantalla' && shot h2-compartir
+f=h2-compartir; ok=0
+for k in 1 2 3 4; do
+  if tap $f any '^Cambiar ruta'; then ok=1; break; fi
+  adb shell input swipe 300 800 300 350 400; sleep 2; f=h2-scroll$k; shot $f
+done
+if [ $ok = 1 ]; then
+  shot h3-dialogo
+  tap h3-dialogo any 'Otras carpetas' && shot p1-selector
+else
+  adb shell am start -a android.intent.action.OPEN_DOCUMENT_TREE >/dev/null 2>&1; sleep 5; shot p1-selector
+fi
 tap p1-selector desc 'Altre opzioni|More options' && shot p2-menu
 tap p2-menu text 'Mostra memoria interna|Show internal storage' && shot p3-tras-mostrar
-tap p3-tras-mostrar desc 'Mostra radici|Show roots|Apri|cassetto|drawer' && shot p4-raices
-tap p4-raices text 'SDK|Android|HSG|memoria|interna|x86' && shot p5-raiz
-tap p5-raiz text 'SELEZIONA|Seleziona|SELECT|Select' && shot p6-tras-seleziona
-tap p6-tras-seleziona text 'CONSENTI|Consenti|ALLOW|Allow' && shot p7-final
+tap p3-tras-mostrar desc 'Mostra nodi principali|Show roots' && shot p4-raices
+tap p4-raices text 'Android SDK|HSG|Hannspree|x86|Memoria interna|Internal storage' && shot p5-raiz
+tap p5-raiz text '^SELEZIONA|^Seleziona|^SELECT|^Select|^USA QUESTA|^Usa questa' && shot p6-tras-seleziona
+tap p6-tras-seleziona text '^CONSENTI|^Consenti|^ALLOW|^Allow' && shot p7-final
 adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 6; shot p8-app
 step "recoger registros"
 adb pull "/sdcard/Android/data/$PKG/files/Asopo Host/Logs" "$R/rust-logs" >/dev/null 2>&1 || echo "   sin registros de la app"
