@@ -69,8 +69,9 @@ while [ "$(date +%s)" -lt "$end" ]; do
 done
 adb shell dumpsys activity services $PKG > "$R/services-2.txt" 2>&1
 step "selector de carpetas desde la app (Cambiar ruta)"
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
 adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 8; shot h1-app
-if tap h1-app text 'Cambiar ruta'; then shot p1-selector; else adb shell am start -a android.intent.action.OPEN_DOCUMENT_TREE >/dev/null 2>&1; sleep 5; shot p1-selector; fi
+if tap h1-app text 'Cambiar ruta'; then shot p1-selector; else adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1; adb shell am start -a android.intent.action.OPEN_DOCUMENT_TREE >/dev/null 2>&1; sleep 5; shot p1-selector; fi
 tap p1-selector desc 'Altre opzioni|More options' && shot p2-menu
 tap p2-menu text 'Mostra memoria interna|Show internal storage' && shot p3-tras-mostrar
 tap p3-tras-mostrar desc 'Mostra radici|Show roots|Apri|cassetto|drawer' && shot p4-raices

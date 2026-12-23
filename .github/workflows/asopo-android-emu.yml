@@ -131,7 +131,19 @@ jobs:
           test -n "$ASOPO_HOST_API_KEY" || { echo "::error::falta ASOPO_HOST_API_KEY"; exit 1; }
           rustup target add ${{ matrix.job.target }}
           cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+          if [ "${{ matrix.job.target }}" = x86_64-linux-android ]; then
+            # x86_64: long double es de 128 bits y las rutinas __*tf* (p. ej. __floatunsitf) viven en compiler-rt.
+            # Sin enlazarlo, la .so queda con símbolos sin resolver y Android no la carga (UnsatisfiedLinkError).
+            BUILTINS=$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name 'libclang_rt.builtins-x86_64-android.a' | head -1)
+            test -f "$BUILTINS" || { echo "::error::no encuentro libclang_rt.builtins x86_64"; exit 1; }
+            echo "builtins: $BUILTINS"
+            export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=$BUILTINS"
+          fi
           cargo ndk --platform 21 --target ${{ matrix.job.target }} build --locked --release --features ${{ matrix.job.feat }}
+          NM=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm | head -1)
+          UND=$("$NM" -D --undefined-only ./target/${{ matrix.job.target }}/release/liblibrustdesk.so | grep -E ' __[a-z]+(tf|tf2|tf3)$' || true)
+          if [ -n "$UND" ]; then echo "::error::símbolos de compiler-rt sin resolver"; echo "$UND"; exit 1; fi
+          echo "sin símbolos __*tf sin resolver"
           mkdir -p ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}
           cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}/librustdesk.so
 
