@@ -72,14 +72,14 @@ step "selector de carpetas desde la app (Cambiar ruta)"
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
 adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 8; shot h1-app
 tap h1-app any 'Compartir pantalla' && shot h2-compartir
-f=h2-compartir; ok=0
-for k in 1 2 3 4; do
-  if tap $f any '^Cambiar ruta'; then ok=1; break; fi
-  adb shell input swipe 300 800 300 350 400; sleep 2; f=h2-scroll$k; shot $f
-done
+# «Cambiar ruta» va dentro de la tarjeta Permisos (Flutter la funde en un solo nodo): toque calibrado.
+ok=0
+if grep -q 'Cambiar ruta' "$R/h2-compartir.xml" 2>/dev/null; then
+  echo "   toque 300 503 (Cambiar ruta, calibrado)"; adb shell input tap 300 503; sleep 3; shot h3-dialogo
+  if tap h3-dialogo any '^Otras carpetas'; then ok=1; shot p1-selector; fi
+fi
 if [ $ok = 1 ]; then
-  shot h3-dialogo
-  tap h3-dialogo any 'Otras carpetas' && shot p1-selector
+  :
 else
   adb shell am start -a android.intent.action.OPEN_DOCUMENT_TREE >/dev/null 2>&1; sleep 5; shot p1-selector
 fi
@@ -89,6 +89,7 @@ tap p3-tras-mostrar desc 'Mostra nodi principali|Show roots' && shot p4-raices
 tap p4-raices text 'Android SDK|HSG|Hannspree|x86|Memoria interna|Internal storage' && shot p5-raiz
 tap p5-raiz text '^SELEZIONA|^Seleziona|^SELECT|^Select|^USA QUESTA|^Usa questa' && shot p6-tras-seleziona
 tap p6-tras-seleziona text '^CONSENTI|^Consenti|^ALLOW|^Allow' && shot p7-final
+sleep 3; shot p7b-tras-elegir
 adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 6; shot p8-app
 step "recoger registros"
 adb pull "/sdcard/Android/data/$PKG/files/Asopo Host/Logs" "$R/rust-logs" >/dev/null 2>&1 || echo "   sin registros de la app"
