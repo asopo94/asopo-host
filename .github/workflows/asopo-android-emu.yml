@@ -207,7 +207,7 @@ jobs:
 
   emulator:
     needs: [build-android]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
       actions: read
