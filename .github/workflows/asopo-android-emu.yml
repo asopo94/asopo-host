@@ -20,12 +20,14 @@ env:
   ASOPO_HOST_API_KEY: "${{ secrets.ASOPO_HOST_API_KEY }}"
 jobs:
   generate-bridge:
+    if: ${{ !contains(github.event.head_commit.message, '[reuse-apk') }}
     uses: ./.github/workflows/bridge.yml
     with:
       use-cache: false
 
   build-android:
     needs: [generate-bridge]
+    if: ${{ !contains(github.event.head_commit.message, '[reuse-apk') }}
     name: Asopo Host emu ${{ matrix.job.arch }}
     runs-on: ubuntu-24.04
     strategy:
@@ -193,7 +195,10 @@ jobs:
 
   emulator:
     needs: [build-android]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !failure() }}
+    permissions:
+      contents: read
+      actions: read
     name: Tableta virtual Android 8.1 600x1024
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -209,11 +214,22 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
+      - name: APK source run
+        id: src
+        shell: bash
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          r=$(printf '%s' "$MSG" | grep -oE 'reuse-apk [0-9]+' | grep -oE '[0-9]+' | head -1 || true)
+          echo "run=${r:-${{ github.run_id }}}" >> "$GITHUB_OUTPUT"
+          echo "APK del run: ${r:-este}"
       - name: Download APK
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: asopo-host-android-x64*
           path: apks
+          run-id: ${{ steps.src.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Decrypt APK
         shell: bash
         env:

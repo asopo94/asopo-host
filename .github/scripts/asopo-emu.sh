@@ -6,6 +6,9 @@ R="$PWD/results"; mkdir -p "$R"
 SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
 export ANDROID_SDK_ROOT="$SDK" ANDROID_HOME="$SDK"
 export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+# Las cmdline-tools nuevas no guardan el AVD donde lo busca el emulador: fijar la misma carpeta para ambos.
+export ANDROID_USER_HOME="$HOME/.android" ANDROID_EMULATOR_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 IMG="system-images;android-27;default;x86_64"
 PKG=es.asopo.host; K=com.carriez.flutter_hbb
 step() { echo "== $(date +%H:%M:%S) $*"; }
@@ -13,17 +16,25 @@ step sdk
 yes | sdkmanager --licenses >/dev/null 2>&1 || true
 sdkmanager --install emulator platform-tools "$IMG" >/dev/null 2>&1 || { echo "::error::sdkmanager"; exit 1; }
 echo no | avdmanager create avd -n fas -k "$IMG" --force >/dev/null 2>&1 || { echo "::error::avdmanager"; exit 1; }
-CFG="$HOME/.android/avd/fas.avd/config.ini"
+CFG="$ANDROID_AVD_HOME/fas.avd/config.ini"
+[ -f "$CFG" ] || CFG=$(find "$HOME" -path "*fas.avd/config.ini" 2>/dev/null | head -1)
+[ -n "$CFG" ] && [ -f "$CFG" ] || { echo "::error::no se encuentra el AVD"; exit 1; }
+export ANDROID_AVD_HOME="$(dirname "$(dirname "$CFG")")"; ls "$ANDROID_AVD_HOME"
+echo "   AVD: $CFG"
 sed -i -E '/^(hw\.lcd\.(width|height|density)|hw\.ramSize|disk\.dataPartition\.size|hw\.gpu\.(enabled|mode)|hw\.keyboard|skin\.|showDeviceFrame)/d' "$CFG"
 printf '%s\n' hw.lcd.width=600 hw.lcd.height=1024 hw.lcd.density=160 hw.ramSize=2048 disk.dataPartition.size=4G \
   hw.gpu.enabled=yes hw.gpu.mode=swiftshader_indirect hw.keyboard=yes showDeviceFrame=no >> "$CFG"
 step emulador
 nohup emulator -avd fas -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
-  -camera-back none -camera-front none > "$R/emulator.txt" 2>&1 &
-boot() { adb wait-for-device; for i in $(seq 1 240); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && return 0; sleep 2; done; return 1; }
+  -camera-back none -camera-front none > "$R/emulator.txt" 2>&1 & EMU=$!
+boot() { timeout 240 adb wait-for-device || return 1; for i in $(seq 1 150); do [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && return 0; kill -0 $EMU 2>/dev/null || return 1; sleep 2; done; return 1; }
 boot || { echo "::error::el emulador no arranca"; tail -30 "$R/emulator.txt"; exit 1; }
-adb root >/dev/null 2>&1; sleep 4; adb wait-for-device
-adb shell "setprop persist.sys.locale it-IT; setprop ctl.restart zygote"; sleep 8; boot || { echo "::error::reinicio de idioma"; exit 1; }
+step "arrancado; idioma italiano"
+adb root >/dev/null 2>&1; sleep 4; timeout 60 adb wait-for-device
+adb shell setprop persist.sys.locale it-IT; adb reboot; sleep 10
+boot || { echo "::error::reinicio de idioma"; tail -30 "$R/emulator.txt"; exit 1; }
+adb root >/dev/null 2>&1; sleep 4; timeout 60 adb wait-for-device
+echo "   idioma: $(adb shell getprop persist.sys.locale | tr -d '\r')"
 adb shell svc power stayon true; adb shell settings put system screen_off_timeout 2147483647
 adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
 adb shell input keyevent 82 >/dev/null 2>&1
@@ -42,11 +53,12 @@ adb logcat -c; nohup adb logcat -v threadtime > "$R/logcat.txt" 2>&1 & LOGCAT=$!
 step "arranque como al encender (sin abrir la app)"
 adb shell am broadcast -a $K.DEBUG_BOOT_COMPLETED -n $PKG/$K.BootReceiver > "$R/boot.txt" 2>&1
 sleep 25; shot 01-tras-encendido
+idv() { adb shell "find /data/data/$PKG -name '*.toml' -exec grep -h '^id *= ' {} + 2>/dev/null" | head -1 | tr -dc '0-9'; }
+echo "ID_EMULADOR_ARRANQUE=$(idv)"
 adb shell dumpsys activity services $PKG > "$R/services-1.txt" 2>&1
 step "abrir la app"
 adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 15; shot 02-app
-ID=$(adb shell "find /data/data/$PKG -name '*.toml' -exec grep -h '^id *= ' {} + 2>/dev/null" | head -1 | tr -dc '0-9')
-echo "ID_EMULADOR=$ID"
+echo "ID_EMULADOR=$(idv)"
 adb shell input keyevent 3; sleep 3; shot 03-escritorio
 step "ventana de prueba de ${TEST_MINUTES:-25} min (conexiones desde fuera)"
 end=$(( $(date +%s) + ${TEST_MINUTES:-25}*60 )); n=0
