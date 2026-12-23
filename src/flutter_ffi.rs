@@ -3118,12 +3118,6 @@ pub mod server_side {
         }
         // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
         crate::asopo_host::configure();
-        // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
-        crate::asopo_host::configure();
-        // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
-        crate::asopo_host::configure();
-        // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
-        crate::asopo_host::configure();
         std::thread::spawn(move || start_server(true));
     }
 

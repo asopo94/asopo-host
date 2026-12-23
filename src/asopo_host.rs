@@ -41,21 +41,6 @@ pub fn receiver_authorized() -> bool {
 #[cfg(target_os = "android")]
 pub fn receiver_authorized() -> bool { true }
 
-/// Android: la propia app es el receptor (servicio en primer plano MainService). La frontera es el
-/// aislamiento de la aplicación es.asopo.host; no hay servicio de root que comprobar.
-#[cfg(target_os = "android")]
-pub fn receiver_authorized() -> bool { true }
-
-/// Android: la propia app es el receptor (servicio en primer plano MainService). La frontera es el
-/// aislamiento de la aplicación es.asopo.host; no hay servicio de root que comprobar.
-#[cfg(target_os = "android")]
-pub fn receiver_authorized() -> bool { true }
-
-/// Android: la propia app es el receptor (servicio en primer plano MainService). La frontera es el
-/// aislamiento de la aplicación es.asopo.host; no hay servicio de root que comprobar.
-#[cfg(target_os = "android")]
-pub fn receiver_authorized() -> bool { true }
-
 #[cfg(target_os = "linux")]
 pub const LINUX_EXE: &str = "/usr/share/asopo-host/asopo-host";
 
