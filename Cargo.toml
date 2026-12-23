@@ -28,6 +28,8 @@ use_dasp = ["dasp"]
 flutter = ["flutter_rust_bridge"]
 default = ["use_dasp"]
 hwcodec = ["scrap/hwcodec"]
+# Solo para la tableta virtual de pruebas (CI): contraseña de prueba desde un archivo. Nunca en producción.
+asopo_emutest = []
 vram = ["scrap/vram"]
 mediacodec = ["scrap/mediacodec"]
 drm = ["scrap/drm"]

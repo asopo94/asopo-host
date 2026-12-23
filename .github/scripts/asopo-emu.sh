@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Asopo Host Android: tableta virtual Android 8.1 de 600x1024 a 160 ppp, como la FAS 750 (HSG1441).
+# Todo lo que sale de aquí va CIFRADO al artefacto: el registro público solo muestra pasos y el ID.
+set -uo pipefail
+R="$PWD/results"; mkdir -p "$R"
+SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+export ANDROID_SDK_ROOT="$SDK" ANDROID_HOME="$SDK"
+export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+IMG="system-images;android-27;default;x86_64"
+PKG=es.asopo.host; K=com.carriez.flutter_hbb
+step() { echo "== $(date +%H:%M:%S) $*"; }
+step sdk
+yes | sdkmanager --licenses >/dev/null 2>&1 || true
+sdkmanager --install emulator platform-tools "$IMG" >/dev/null 2>&1 || { echo "::error::sdkmanager"; exit 1; }
+echo no | avdmanager create avd -n fas -k "$IMG" --force >/dev/null 2>&1 || { echo "::error::avdmanager"; exit 1; }
+CFG="$HOME/.android/avd/fas.avd/config.ini"
+sed -i -E '/^(hw\.lcd\.(width|height|density)|hw\.ramSize|disk\.dataPartition\.size|hw\.gpu\.(enabled|mode)|hw\.keyboard|skin\.|showDeviceFrame)/d' "$CFG"
+printf '%s\n' hw.lcd.width=600 hw.lcd.height=1024 hw.lcd.density=160 hw.ramSize=2048 disk.dataPartition.size=4G \
+  hw.gpu.enabled=yes hw.gpu.mode=swiftshader_indirect hw.keyboard=yes showDeviceFrame=no >> "$CFG"
+step emulador
+nohup emulator -avd fas -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+  -camera-back none -camera-front none > "$R/emulator.txt" 2>&1 &
+boot() { adb wait-for-device; for i in $(seq 1 240); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && return 0; sleep 2; done; return 1; }
+boot || { echo "::error::el emulador no arranca"; tail -30 "$R/emulator.txt"; exit 1; }
+adb root >/dev/null 2>&1; sleep 4; adb wait-for-device
+adb shell "setprop persist.sys.locale it-IT; setprop ctl.restart zygote"; sleep 8; boot || { echo "::error::reinicio de idioma"; exit 1; }
+adb shell svc power stayon true; adb shell settings put system screen_off_timeout 2147483647
+adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
+adb shell input keyevent 82 >/dev/null 2>&1
+{ adb shell wm size; adb shell wm density; adb shell getprop ro.build.version.release; } > "$R/pantalla.txt" 2>&1
+shot() { adb exec-out screencap -p > "$R/$1.png" 2>/dev/null; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard/ui.xml "$R/$1.xml" >/dev/null 2>&1; }
+tap() { local f="$R/$1.xml"; shift; local xy; xy=$(python3 .github/scripts/asopo-ui.py "$f" "$@") || { echo "   no encontrado: $*"; return 1; }; echo "   toque $xy ($*)"; adb shell input tap $xy; sleep 3; }
+step instalar
+adb install -r -g app.apk > "$R/install.txt" 2>&1 || { echo "::error::instalación"; exit 1; }
+D=/sdcard/Android/data/$PKG/files; adb shell mkdir -p "$D"
+printf '%s' "$ASOPO_EMU_PASSWORD" | adb shell "cat > $D/asopo-test-password"
+adb shell appops set $PKG PROJECT_MEDIA allow; adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
+adb shell dumpsys deviceidle whitelist +$PKG >/dev/null 2>&1
+adb shell settings put secure enabled_accessibility_services $PKG/$K.InputService
+adb shell settings put secure accessibility_enabled 1
+adb logcat -c; nohup adb logcat -v threadtime > "$R/logcat.txt" 2>&1 & LOGCAT=$!
+step "arranque como al encender (sin abrir la app)"
+adb shell am broadcast -a $K.DEBUG_BOOT_COMPLETED -n $PKG/$K.BootReceiver > "$R/boot.txt" 2>&1
+sleep 25; shot 01-tras-encendido
+adb shell dumpsys activity services $PKG > "$R/services-1.txt" 2>&1
+step "abrir la app"
+adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 15; shot 02-app
+ID=$(adb shell "find /data/data/$PKG -name '*.toml' -exec grep -h '^id *= ' {} + 2>/dev/null" | head -1 | tr -dc '0-9')
+echo "ID_EMULADOR=$ID"
+adb shell input keyevent 3; sleep 3; shot 03-escritorio
+step "ventana de prueba de ${TEST_MINUTES:-25} min (conexiones desde fuera)"
+end=$(( $(date +%s) + ${TEST_MINUTES:-25}*60 )); n=0
+while [ "$(date +%s)" -lt "$end" ]; do
+  n=$((n+1)); [ $((n % 4)) -eq 1 ] && shot "w-$(printf %03d $n)"
+  { echo "--- $(date +%T)"; adb shell dumpsys media_projection; } >> "$R/media_projection.txt" 2>&1
+  sleep 15
+done
+adb shell dumpsys activity services $PKG > "$R/services-2.txt" 2>&1
+step "selector de carpetas desde la app (Cambiar ruta)"
+adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 8; shot h1-app
+if tap h1-app text 'Cambiar ruta'; then shot p1-selector; else adb shell am start -a android.intent.action.OPEN_DOCUMENT_TREE >/dev/null 2>&1; sleep 5; shot p1-selector; fi
+tap p1-selector desc 'Altre opzioni|More options' && shot p2-menu
+tap p2-menu text 'Mostra memoria interna|Show internal storage' && shot p3-tras-mostrar
+tap p3-tras-mostrar desc 'Mostra radici|Show roots|Apri|cassetto|drawer' && shot p4-raices
+tap p4-raices text 'SDK|Android|HSG|memoria|interna|x86' && shot p5-raiz
+tap p5-raiz text 'SELEZIONA|Seleziona|SELECT|Select' && shot p6-tras-seleziona
+tap p6-tras-seleziona text 'CONSENTI|Consenti|ALLOW|Allow' && shot p7-final
+adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 6; shot p8-app
+step "recoger registros"
+adb pull "/sdcard/Android/data/$PKG/files/Asopo Host/Logs" "$R/rust-logs" >/dev/null 2>&1 || echo "   sin registros de la app"
+adb shell "ls -lR /sdcard/Android/data/$PKG/files" > "$R/files.txt" 2>&1
+kill $LOGCAT 2>/dev/null; adb emu kill >/dev/null 2>&1
+ls "$R" | wc -l

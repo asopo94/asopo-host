@@ -140,3 +140,18 @@ mod tests {
         assert_eq!(*config::APP_NAME.read().unwrap(), APP_NAME_PLATFORM);
     }
 }
+
+/// Solo en la compilación de la tableta virtual de pruebas (feature asopo_emutest, CI): fija la
+/// contraseña permanente desde <home>/asopo-test-password y borra el archivo. Nunca en producción.
+#[cfg(all(target_os = "android", feature = "asopo_emutest"))]
+pub fn emutest_password(home: &str) {
+    let p = std::path::Path::new(home).join("asopo-test-password");
+    if let Ok(pw) = std::fs::read_to_string(&p) {
+        let pw = pw.trim().to_owned();
+        let _ = std::fs::remove_file(&p);
+        if pw.len() >= 12 {
+            let ok = config::Config::set_permanent_password(&pw);
+            hbb_common::log::info!("asopo emutest: contraseña de prueba fijada: {}", ok);
+        }
+    }
+}

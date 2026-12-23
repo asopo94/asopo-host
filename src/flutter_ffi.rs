@@ -3118,6 +3118,8 @@ pub mod server_side {
         }
         // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
         crate::asopo_host::configure();
+        #[cfg(feature = "asopo_emutest")]
+        crate::asopo_host::emutest_password(config::APP_HOME_DIR.read().unwrap().as_str());
         std::thread::spawn(move || start_server(true));
     }
 
