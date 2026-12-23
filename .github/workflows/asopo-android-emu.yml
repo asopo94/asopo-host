@@ -248,7 +248,9 @@ jobs:
           ARTIFACT_KEY: ${{ secrets.ARTIFACT_KEY }}
         run: |
           set -euo pipefail
-          f=$(ls apks/asopo-host-android-x64/*.apk.enc 2>/dev/null || ls apks/asopo-host-android-x64nohw/*.apk.enc)
+          # Con un solo artefacto se descarga sin subcarpeta: buscar en todo apks/ (x64 con hwcodec primero).
+          f=$(find apks -name '*.apk.enc' | sort | head -1)
+          test -n "$f" || { echo '::error::no hay APK'; exit 1; }
           echo "APK: $f"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$f" -out app.apk -pass env:ARTIFACT_KEY
           ls -l app.apk
