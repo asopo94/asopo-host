@@ -36,6 +36,26 @@ pub fn receiver_authorized() -> bool {
         .any(|u| std::fs::symlink_metadata(u).map(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0).unwrap_or(false));
     exe_ok && unit_ok
 }
+/// Android: la propia app es el receptor (servicio en primer plano MainService). La frontera es el
+/// aislamiento de la aplicación es.asopo.host; no hay servicio de root que comprobar.
+#[cfg(target_os = "android")]
+pub fn receiver_authorized() -> bool { true }
+
+/// Android: la propia app es el receptor (servicio en primer plano MainService). La frontera es el
+/// aislamiento de la aplicación es.asopo.host; no hay servicio de root que comprobar.
+#[cfg(target_os = "android")]
+pub fn receiver_authorized() -> bool { true }
+
+/// Android: la propia app es el receptor (servicio en primer plano MainService). La frontera es el
+/// aislamiento de la aplicación es.asopo.host; no hay servicio de root que comprobar.
+#[cfg(target_os = "android")]
+pub fn receiver_authorized() -> bool { true }
+
+/// Android: la propia app es el receptor (servicio en primer plano MainService). La frontera es el
+/// aislamiento de la aplicación es.asopo.host; no hay servicio de root que comprobar.
+#[cfg(target_os = "android")]
+pub fn receiver_authorized() -> bool { true }
+
 #[cfg(target_os = "linux")]
 pub const LINUX_EXE: &str = "/usr/share/asopo-host/asopo-host";
 

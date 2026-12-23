@@ -313,7 +313,7 @@ impl RendezvousMediator {
     }
 
     pub async fn start_all() {
-        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
         if !crate::asopo_host::receiver_authorized() { return; }
         crate::test_nat_type();
         if config::is_outgoing_only() {

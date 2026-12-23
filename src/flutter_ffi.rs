@@ -57,6 +57,8 @@ fn initialize(app_dir: &str, custom_client_config: &str) {
     }
     #[cfg(target_os = "android")]
     {
+        // Asopo: servidor, clave y política fijos antes de cualquier conexión.
+        crate::asopo_host::configure();
         // flexi_logger can't work when android_logger initialized.
         #[cfg(debug_assertions)]
         android_logger::init_once(
@@ -2880,7 +2882,7 @@ pub fn main_set_common(_key: String, _value: String) {
     // Asopo 20261214: «Solicitar ayuda» (abrir, consultar o cancelar el caso de servicio).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if crate::asopo_case::set(&_key, &_value) { return; }
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
     if crate::asopo_host::ENABLED && _key == "install-printer" { return; }
     #[cfg(target_os = "windows")]
     if _key == "install-printer" && crate::platform::is_win_10_or_greater() {
@@ -3114,6 +3116,14 @@ pub mod server_side {
                 crate::read_custom_client(&custom_client_config);
             }
         }
+        // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
+        crate::asopo_host::configure();
+        // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
+        crate::asopo_host::configure();
+        // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
+        crate::asopo_host::configure();
+        // Asopo: también al arrancar desde el encendido, sin la parte Flutter.
+        crate::asopo_host::configure();
         std::thread::spawn(move || start_server(true));
     }
 

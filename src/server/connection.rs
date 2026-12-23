@@ -555,7 +555,7 @@ impl Connection<'_> {
         // Asopo 20261214 (orden de Alfonso): sin alta del equipo solo se admite que el usuario acepte
         // la conexión en su pantalla (ventana de conexión). La contraseña sigue exigiendo el alta y el
         // receptor del servicio es obligatorio siempre. Sesión reciente y cambio de lado siguen cerrados.
-        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
         if !crate::asopo_host::receiver_authorized() { return; }
         // The admission place stays held while the transport drains, unless a newer
         // connection needs it.
@@ -1248,7 +1248,7 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
-                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
                     if !(if conn.asopo_click { crate::asopo_host::receiver_authorized() } else { crate::asopo_host::is_enrolled() }) {
                         conn.on_close("Asopo Host service authority revoked", true).await;
                         break;
@@ -1954,9 +1954,9 @@ impl Connection<'_> {
     // Returns whether this connection should be kept alive.
     // `true` does not necessarily mean authorization succeeded (e.g. REQUIRE_2FA case).
     async fn send_logon_response_and_keep_alive(&mut self) -> bool {
-        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
         if !crate::asopo_host::receiver_authorized() { return false; }
-        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
         if crate::asopo_host::ENABLED && !self.authorized && !self.asopo_click {
             // Password is mandatory for recent sessions and switch-side paths.
             // Asopo 20261214: the only exception is local approval in the connection window.
@@ -3312,7 +3312,7 @@ impl Connection<'_> {
                 }
             }
         } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {
-            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
             if crate::asopo_host::ENABLED { return false; }
             #[cfg(feature = "flutter")]
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -4174,7 +4174,7 @@ impl Connection<'_> {
                     #[cfg(feature = "flutter")]
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(misc::Union::SwitchSidesRequest(s)) => {
-                        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                        #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
                         if crate::asopo_host::ENABLED { return false; }
                         if let Ok(uuid) = uuid::Uuid::from_slice(&s.uuid.to_vec()[..]) {
                             if crate::server::insert_pending_switch_sides_uuid(
