@@ -134,40 +134,44 @@ jobs:
           mkdir -p ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}
           cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}/librustdesk.so
 
-      - name: Build Asopo Host APK
+      - name: Build Asopo Host APK (signed with the Asopo key by Gradle)
         shell: bash
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
-          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
-          # Firma provisional de depuración; se sustituye abajo por la clave de Asopo con apksigner.
-          sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
-          cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.job.libcxx }}/libc++_shared.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}/
-          cd flutter
-          flutter build apk --release --target-platform ${{ matrix.job.platform }} --split-per-abi
-          mv build/app/outputs/flutter-apk/app-${{ matrix.job.abi }}-release.apk ../unsigned.apk
-
-      - name: Sign with Asopo key
-        shell: bash
-        env:
           ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
           ANDROID_ALIAS: ${{ secrets.ANDROID_ALIAS }}
           ANDROID_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -1)
+          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
+          # Firma de release de build.gradle (signingConfigs.release) con key.properties fuera del repositorio.
           umask 077
-          echo "$ANDROID_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/ks.p12"
-          "$BT/zipalign" -p -f 4 unsigned.apk aligned.apk
+          printf '%s' "$ANDROID_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/asopo-ks.p12"
+          test -s "$RUNNER_TEMP/asopo-ks.p12" || { echo "::error::clave de firma vacía"; exit 1; }
+          keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/asopo-ks.p12" -storepass:env ANDROID_KEY_STORE_PASSWORD | grep -E 'PrivateKeyEntry|SHA-256' | sed 's/^/keystore: /'
+          { echo "storeFile=$RUNNER_TEMP/asopo-ks.p12"; echo "storeType=PKCS12"; echo "keyAlias=$ANDROID_ALIAS";
+            echo "storePassword=$ANDROID_KEY_STORE_PASSWORD"; echo "keyPassword=$ANDROID_KEY_PASSWORD"; } > ./flutter/android/key.properties
+          umask 022
+          cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.job.libcxx }}/libc++_shared.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}/
+          cd flutter
+          flutter build apk --release --target-platform ${{ matrix.job.platform }} --split-per-abi
+          rm -f android/key.properties "$RUNNER_TEMP/asopo-ks.p12"
+          mv build/app/outputs/flutter-apk/app-${{ matrix.job.abi }}-release.apk "../Asopo-Host-Android-${VERSION}-${{ matrix.job.arch }}.apk"
+
+      - name: Verify signature
+        shell: bash
+        run: |
+          set -uo pipefail
           out="Asopo-Host-Android-${VERSION}-${{ matrix.job.arch }}.apk"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/ks.p12" --ks-type PKCS12 --ks-key-alias "$ANDROID_ALIAS" \
-             --ks-pass env:ANDROID_KEY_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$out" aligned.apk
-          rm -f "$RUNNER_TEMP/ks.p12" unsigned.apk aligned.apk
-          "$BT/apksigner" verify --print-certs "$out" | grep -E 'Signer #1 certificate (DN|SHA-256)'
-          "$BT/aapt2" dump badging "$out" | grep -E "^package:|application-label:|native-code" || true
+          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -1); echo "build-tools: $BT"
+          "$BT/apksigner" verify --verbose --print-certs "$out" 2>&1 | tee verify.txt
+          "$BT/aapt2" dump badging "$out" 2>&1 | grep -E "^package:|application-label:|native-code|sdkVersion" || true
+          grep -qiE 'certificate SHA-256 digest: 4887b44c8c98f75c9dc2793f6ff6e8f10834b117c343341e5fc92e4fea80a5c6' verify.txt \
+            || { echo "::error::la APK no lleva la firma de Asopo"; exit 1; }
+          rm -f verify.txt
 
       - name: Encrypt artifact
         shell: bash
