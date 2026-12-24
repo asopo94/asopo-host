@@ -66,7 +66,7 @@ if [ "${REPRO_FAS:-0}" = 1 ]; then
   step "aceptar captura: Non mostrare più + Inizia ora"
   shot r1-dialogo
   tap r1-dialogo any 'Non mostrare|Don.t show' && shot r2-casilla
-  tap r2-casilla any '^INIZIA ORA|^Inizia ora|^START NOW|^Start now' || tap r1-dialogo any '^INIZIA ORA|^Inizia ora|^START NOW|^Start now'
+  tap r2-casilla any '^AVVIA ADESSO|^Avvia adesso|^INIZIA ORA|^START NOW|^Start now' || tap r2-casilla id 'button1$'
   sleep 3; shot r3-aceptado; ap
   fase B 6
   step "reinicio real"
