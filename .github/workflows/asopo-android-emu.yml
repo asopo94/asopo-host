@@ -259,6 +259,8 @@ jobs:
         env:
           ASOPO_EMU_PASSWORD: ${{ secrets.ASOPO_EMU_PASSWORD }}
           TEST_MINUTES: "15"
+          GRANT_PROJECTION: "0"
+          REPRO_FAS: "1"
         run: bash .github/scripts/asopo-emu.sh
       - name: Encrypt results
         if: always()

@@ -45,7 +45,8 @@ step instalar
 adb install -r -g app.apk > "$R/install.txt" 2>&1 || { echo "::error::instalación"; exit 1; }
 D=/sdcard/Android/data/$PKG/files; adb shell mkdir -p "$D"
 printf '%s' "$ASOPO_EMU_PASSWORD" | adb shell "cat > $D/asopo-test-password"
-adb shell appops set $PKG PROJECT_MEDIA allow; adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
+if [ "${GRANT_PROJECTION:-1}" = 1 ]; then adb shell appops set $PKG PROJECT_MEDIA allow; else echo "   sin conceder la captura por adb (como la FAS)"; fi
+adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb shell dumpsys deviceidle whitelist +$PKG >/dev/null 2>&1
 adb shell settings put secure enabled_accessibility_services $PKG/$K.InputService
 adb shell settings put secure accessibility_enabled 1
@@ -56,6 +57,29 @@ sleep 25; shot 01-tras-encendido
 idv() { adb shell "find /data/data/$PKG -name '*.toml' -exec grep -h '^id *= ' {} + 2>/dev/null" | head -1 | tr -dc '0-9'; }
 echo "ID_EMULADOR_ARRANQUE=$(idv)"
 adb shell dumpsys activity services $PKG > "$R/services-1.txt" 2>&1
+if [ "${REPRO_FAS:-0}" = 1 ]; then
+  ap() { echo "   appops PROJECT_MEDIA: $(adb shell appops get $PKG PROJECT_MEDIA | tr -d '\r')"; }
+  fase() { local nombre=$1 min=$2; step "FASE $nombre ($min min)"; ap; local fin=$(( $(date +%s) + min*60 )) n=0
+    while [ "$(date +%s)" -lt "$fin" ]; do n=$((n+1)); [ $((n % 4)) -eq 1 ] && shot "f$nombre-$(printf %02d $n)"; sleep 15; done; }
+  shot r0-tras-encendido; ap
+  fase A 6
+  step "aceptar captura: Non mostrare più + Inizia ora"
+  shot r1-dialogo
+  tap r1-dialogo any 'Non mostrare|Don.t show' && shot r2-casilla
+  tap r2-casilla any '^INIZIA ORA|^Inizia ora|^START NOW|^Start now' || tap r1-dialogo any '^INIZIA ORA|^Inizia ora|^START NOW|^Start now'
+  sleep 3; shot r3-aceptado; ap
+  fase B 6
+  step "reinicio real"
+  adb reboot; sleep 10
+  boot || { echo "::error::reinicio"; exit 1; }
+  adb root >/dev/null 2>&1; sleep 4; timeout 60 adb wait-for-device
+  sleep 40; shot r4-tras-reinicio; ap
+  fase C 8
+  step "recoger registros"
+  adb pull "/sdcard/Android/data/$PKG/files/Asopo Host/Logs" "$R/rust-logs" >/dev/null 2>&1 || echo "   sin registros de la app"
+  kill $LOGCAT 2>/dev/null; adb logcat -d -v threadtime > "$R/logcat-tras-reinicio.txt" 2>&1; adb emu kill >/dev/null 2>&1
+  exit 0
+fi
 step "abrir la app"
 adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 15; shot 02-app
 echo "ID_EMULADOR=$(idv)"
