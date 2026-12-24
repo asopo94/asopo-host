@@ -280,7 +280,15 @@ class MainService : Service() {
 
         // keep the config dir same with flutter
         val prefs = applicationContext.getSharedPreferences(KEY_SHARED_PREFERENCES, FlutterActivity.MODE_PRIVATE)
-        val configPath = prefs.getString(KEY_APP_DIR_CONFIG_PATH, "") ?: ""
+        // Asopo: arrancado al encender sin haber abierto nunca la app, Flutter aún no ha guardado la ruta.
+        // Usar la misma que usa Flutter (getApplicationDocumentsDirectory = getDir("flutter")); con la ruta
+        // vacía no se guarda la configuración (ID, contraseña) y el servicio rechaza todas las conexiones.
+        val configPath = (prefs.getString(KEY_APP_DIR_CONFIG_PATH, "") ?: "").ifEmpty {
+            val dir = applicationContext.getDir("flutter", Context.MODE_PRIVATE).absolutePath
+            prefs.edit().putString(KEY_APP_DIR_CONFIG_PATH, dir).apply()
+            Log.d(logTag, "config dir vacío al arrancar: uso $dir")
+            dir
+        }
         val homePath = applicationContext.getExternalFilesDir(null)?.absolutePath
             ?: applicationContext.filesDir.absolutePath
         FFI.startServer(configPath, homePath, "")
