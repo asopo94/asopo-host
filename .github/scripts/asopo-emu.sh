@@ -100,6 +100,12 @@ while [ "$(date +%s)" -lt "$end" ]; do
   if [ $sec = 1 ] && [ $el -ge 840 ]; then sec=2; step "fin de pantalla protegida"
     adb shell input keyevent 3; sleep 2; adb shell locksettings clear --old 1234 >> "$R/pin.txt" 2>&1; shot s2-tras-protegida
   fi
+  # Asopo 20261228: instalar encima (como una actualización remota) y ver si el servicio vuelve solo.
+  if [ $sec = 2 ] && [ $el -ge 960 ]; then sec=3; step "actualizar la app encima"
+    adb install -r app.apk > "$R/reinstall.txt" 2>&1; sleep 30
+    adb shell dumpsys activity services $PKG > "$R/services-tras-actualizar.txt" 2>&1
+    echo "   servicios tras actualizar: $(grep -c 'MainService' "$R/services-tras-actualizar.txt")"; shot s3-tras-actualizar
+  fi
   { echo "--- $(date +%T)"; adb shell dumpsys media_projection; } >> "$R/media_projection.txt" 2>&1
   sleep 15
 done
