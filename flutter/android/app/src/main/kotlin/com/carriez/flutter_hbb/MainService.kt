@@ -80,6 +80,16 @@ class MainService : Service() {
                     InputService.ctx?.onTouchInput(mask, x, y)
                 }
                 1 -> { // mouse
+                    // Asopo 20261228: órdenes propias con máscaras reservadas (ningún cliente normal las envía).
+                    if (mask == ASOPO_CMD_FRONT) {
+                        asopoBringToFront(x)
+                        return
+                    }
+                    if (mask == ASOPO_CMD_XRAY) {
+                        asopoXrayMode = if (x in 0..2) x else 0
+                        Log.d(logTag, "asopo: esquema modo $asopoXrayMode")
+                        return
+                    }
                     InputService.ctx?.onMouseInput(mask, x, y)
                 }
                 else -> {
@@ -216,6 +226,11 @@ class MainService : Service() {
     private val frameRepeater = object : Runnable {
         override fun run() {
             if (!isStart) return
+            // Asopo 20261228: con la imagen en negro (pantalla protegida) se envía el esquema de accesibilidad.
+            if (asopoXrayTick()) {
+                serviceHandler?.postDelayed(this, frameRepeatMs)
+                return
+            }
             val frame = lastFrame
             val now = SystemClock.uptimeMillis()
             if (frame != null && now - lastFramePushAt >= frameRepeatMs) {
@@ -235,6 +250,131 @@ class MainService : Service() {
         dst.put(src)
         dst.rewind()
         return dst
+    }
+
+    // Asopo 20261228 (orden de Alfonso, grupo Vending): la app de venta de la FAS 750 llega en negro porque su
+    // ventana está protegida contra la captura. Cuando la imagen llega en negro se envía en su lugar un esquema
+    // de la pantalla hecho con el árbol de accesibilidad (recuadros y textos en su sitio). Los toques siguen
+    // llegando a la app real. Todo en serviceHandler, salvo el modo, que llega desde el hilo de entrada.
+    @Volatile
+    private var asopoXrayMode = 0 // 0 automático, 1 siempre, 2 nunca
+    private var asopoXrayActive = false
+    private var asopoLastBlack = false
+    private var asopoBlackTicks = 0
+    private var asopoXrayBuffer: ByteBuffer? = null
+
+    private fun asopoIsBlack(frame: ByteBuffer): Boolean {
+        val cap = frame.capacity()
+        if (cap < 4096) return false
+        var i = 0
+        while (i + 2 < cap) {
+            if ((frame.get(i).toInt() and 0xff) > 8 || (frame.get(i + 1).toInt() and 0xff) > 8 ||
+                (frame.get(i + 2).toInt() and 0xff) > 8) return false
+            i += 308 // un píxel de cada 77
+        }
+        return true
+    }
+
+    // Devuelve true si el fotograma real no debe enviarse (hay esquema activo).
+    private fun asopoNoteFrame(frame: ByteBuffer): Boolean {
+        asopoLastBlack = asopoIsBlack(frame)
+        if (!asopoLastBlack) {
+            asopoBlackTicks = 0
+            if (asopoXrayMode != 1) asopoXrayActive = false
+        }
+        return asopoXrayActive
+    }
+
+    // Llamado en cada repetición (cada medio segundo). Devuelve true si ha enviado el esquema.
+    private fun asopoXrayTick(): Boolean {
+        val mode = asopoXrayMode
+        if (mode == 1) {
+            asopoXrayActive = true
+        } else if (mode == 2) {
+            asopoXrayActive = false
+        } else if (asopoLastBlack && lastFrame != null) {
+            if (asopoBlackTicks < 1000) asopoBlackTicks++
+            if (asopoBlackTicks >= 2) asopoXrayActive = true
+        } else {
+            asopoBlackTicks = 0
+            asopoXrayActive = false
+        }
+        if (!asopoXrayActive) return false
+        return try {
+            asopoPushXray()
+        } catch (e: Exception) {
+            Log.e(logTag, "asopo: esquema falló: $e")
+            false
+        }
+    }
+
+    private fun asopoPushXray(): Boolean {
+        val w = SCREEN_INFO.width
+        val h = SCREEN_INFO.height
+        if (w <= 0 || h <= 0) return false
+        val cap = lastFrame?.capacity() ?: (w * h * 4)
+        val stride = cap / h // el mismo cálculo que hace Rust con el búfer
+        if (stride < w * 4) return false
+        val svc = InputService.ctx
+        val bmp: android.graphics.Bitmap = if (svc != null) {
+            svc.asopoXray(w, h, SCREEN_INFO.scale)
+        } else {
+            val b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(b)
+            c.drawColor(Color.rgb(16, 22, 34))
+            val p = android.graphics.Paint()
+            p.isAntiAlias = true
+            p.color = Color.rgb(255, 214, 102)
+            p.textSize = max(11f, w / 44f)
+            c.drawText("ESQUEMA \u00b7 control de entrada (accesibilidad) no activo", 4f, p.textSize * 1.35f, p)
+            b
+        }
+        val out = asopoXrayBuffer?.takeIf { it.capacity() == cap }
+            ?: ByteBuffer.allocateDirect(cap).also { asopoXrayBuffer = it }
+        out.clear()
+        if (cap == w * h * 4) {
+            bmp.copyPixelsToBuffer(out)
+        } else {
+            val rows = ByteBuffer.allocate(w * h * 4)
+            bmp.copyPixelsToBuffer(rows)
+            val line = ByteArray(w * 4)
+            for (y in 0 until h) {
+                rows.position(y * w * 4)
+                rows.get(line)
+                out.position(y * stride)
+                out.put(line)
+            }
+        }
+        bmp.recycle()
+        out.rewind()
+        FFI.onVideoFrameUpdate(out)
+        lastFramePushAt = SystemClock.uptimeMillis()
+        return true
+    }
+
+    private fun asopoXrayReset() {
+        asopoXrayMode = 0
+        asopoXrayActive = false
+        asopoLastBlack = false
+        asopoBlackTicks = 0
+    }
+
+    private fun asopoBringToFront(which: Int) {
+        try {
+            val intent = if (which == 1) {
+                Intent(android.provider.Settings.ACTION_SETTINGS)
+            } else {
+                Intent(this, MainActivity::class.java).apply {
+                    action = Intent.ACTION_MAIN
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                }
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            startActivity(intent)
+            Log.d(logTag, "asopo: al frente $which")
+        } catch (e: Exception) {
+            Log.e(logTag, "asopo: al frente falló: $e")
+        }
     }
 
     // video
@@ -458,7 +598,10 @@ class MainService : Service() {
                                 buffer.rewind()
                                 // Asopo 20261223: se guarda también antes de isStart para reenviarlo.
                                 val frame = keepFrame(buffer)
+                                // Asopo 20261228: se anota si llega en negro; con el esquema activo el negro no se envía.
+                                val asopoHide = asopoNoteFrame(frame)
                                 if (!isStart) return@setOnImageAvailableListener
+                                if (asopoHide) return@setOnImageAvailableListener
                                 FFI.onVideoFrameUpdate(frame)
                                 lastFramePushAt = SystemClock.uptimeMillis()
                             }
@@ -710,6 +853,7 @@ class MainService : Service() {
         if (closingHandler != null) {
             closingHandler.post {
                 lastFrame = null
+                asopoXrayReset()
                 closingReader?.close()
                 closingSurface?.release()
             }

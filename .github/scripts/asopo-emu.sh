@@ -85,9 +85,21 @@ adb shell am start -n $PKG/$K.MainActivity >/dev/null 2>&1; sleep 15; shot 02-ap
 echo "ID_EMULADOR=$(idv)"
 adb shell input keyevent 3; sleep 3; shot 03-escritorio
 step "ventana de prueba de ${TEST_MINUTES:-25} min (conexiones desde fuera)"
-end=$(( $(date +%s) + ${TEST_MINUTES:-25}*60 )); n=0
+start=$(date +%s); end=$(( start + ${TEST_MINUTES:-25}*60 )); n=0; sec=0
 while [ "$(date +%s)" -lt "$end" ]; do
   n=$((n+1)); [ $((n % 4)) -eq 1 ] && shot "w-$(printf %03d $n)"
+  el=$(( $(date +%s) - start ))
+  # Asopo 20261228: ventana protegida (FLAG_SECURE, confirmar PIN) entre los minutos 8 y 14 de la prueba,
+  # para comprobar desde fuera el esquema de accesibilidad cuando la captura llega en negro.
+  if [ $sec = 0 ] && [ $el -ge 480 ]; then sec=1; step "pantalla protegida: confirmar PIN"
+    adb shell locksettings set-pin 1234 > "$R/pin.txt" 2>&1
+    adb shell am start -a android.app.action.SET_NEW_PASSWORD >> "$R/pin.txt" 2>&1; sleep 5; shot s1-protegida
+    adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|SECURE' | head -8 > "$R/secure.txt" 2>&1
+    echo "   foco: $(grep -c SECURE "$R/secure.txt") ventanas SECURE"
+  fi
+  if [ $sec = 1 ] && [ $el -ge 840 ]; then sec=2; step "fin de pantalla protegida"
+    adb shell input keyevent 3; sleep 2; adb shell locksettings clear --old 1234 >> "$R/pin.txt" 2>&1; shot s2-tras-protegida
+  fi
   { echo "--- $(date +%T)"; adb shell dumpsys media_projection; } >> "$R/media_projection.txt" 2>&1
   sleep 15
 done
