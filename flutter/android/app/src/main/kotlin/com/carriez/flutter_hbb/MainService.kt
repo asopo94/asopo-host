@@ -253,99 +253,163 @@ class MainService : Service() {
     }
 
     // Asopo 20261228 (orden de Alfonso, grupo Vending): la app de venta de la FAS 750 llega en negro porque su
-    // ventana está protegida contra la captura. Cuando la imagen llega en negro se envía en su lugar un esquema
-    // de la pantalla hecho con el árbol de accesibilidad (recuadros y textos en su sitio). Los toques siguen
-    // llegando a la app real. Todo en serviceHandler, salvo el modo, que llega desde el hilo de entrada.
+    // ventana está protegida contra la captura. Donde la imagen llega en negro se pinta un esquema de la pantalla
+    // hecho con el árbol de accesibilidad (recuadros y textos en su sitio); lo que sí se ve (barra de estado,
+    // teclado) se deja tal cual. Los toques siguen llegando a la app real. Todo en serviceHandler, salvo el
+    // modo, que llega desde el hilo de entrada.
     @Volatile
-    private var asopoXrayMode = 0 // 0 automático, 1 siempre, 2 nunca
+    private var asopoXrayMode = 0 // 0 automático, 1 esquema completo siempre, 2 nunca
     private var asopoXrayActive = false
-    private var asopoLastBlack = false
+    private var asopoBlackFrac = 0f
     private var asopoBlackTicks = 0
     private var asopoXrayBuffer: ByteBuffer? = null
+    private var asopoRealArr: ByteArray? = null
+    private var asopoWireBuf: ByteBuffer? = null
 
-    private fun asopoIsBlack(frame: ByteBuffer): Boolean {
-        val cap = frame.capacity()
-        if (cap < 4096) return false
-        var i = 0
-        while (i + 2 < cap) {
-            if ((frame.get(i).toInt() and 0xff) > 8 || (frame.get(i + 1).toInt() and 0xff) > 8 ||
-                (frame.get(i + 2).toInt() and 0xff) > 8) return false
-            i += 308 // un píxel de cada 77
-        }
-        return true
+    private fun asopoDark(a: ByteArray, o: Int): Boolean {
+        return (a[o].toInt() and 0xff) <= 8 && (a[o + 1].toInt() and 0xff) <= 8 && (a[o + 2].toInt() and 0xff) <= 8
     }
 
-    // Devuelve true si el fotograma real no debe enviarse (hay esquema activo).
-    private fun asopoNoteFrame(frame: ByteBuffer): Boolean {
-        asopoLastBlack = asopoIsBlack(frame)
-        if (!asopoLastBlack) {
-            asopoBlackTicks = 0
-            if (asopoXrayMode != 1) asopoXrayActive = false
+    // Fracción de píxeles negros del fotograma (un píxel de cada 77).
+    private fun asopoBlackFraction(frame: ByteBuffer): Float {
+        val cap = frame.capacity()
+        if (cap < 4096) return 0f
+        var i = 0
+        var total = 0
+        var black = 0
+        while (i + 2 < cap) {
+            total++
+            if ((frame.get(i).toInt() and 0xff) <= 8 && (frame.get(i + 1).toInt() and 0xff) <= 8 &&
+                (frame.get(i + 2).toInt() and 0xff) <= 8) black++
+            i += 308
         }
+        return if (total > 0) black.toFloat() / total.toFloat() else 0f
+    }
+
+    // Devuelve true si el fotograma real no debe enviarse tal cual (hay esquema activo).
+    private fun asopoNoteFrame(frame: ByteBuffer): Boolean {
+        asopoBlackFrac = asopoBlackFraction(frame)
         return asopoXrayActive
+    }
+
+    // ¿Llega entero en negro el recuadro de un elemento que tiene texto?
+    private fun asopoRectBlack(a: ByteArray, stride: Int, w: Int, h: Int, r: android.graphics.Rect): Boolean {
+        val l = max(0, r.left)
+        val t = max(0, r.top)
+        val rr = min(w, r.right)
+        val b = min(h, r.bottom)
+        if (rr - l < 4 || b - t < 4) return false
+        val sx = max(1, (rr - l) / 24)
+        val sy = max(1, (b - t) / 12)
+        var y = t
+        while (y < b) {
+            var x = l
+            while (x < rr) {
+                if (!asopoDark(a, y * stride + x * 4)) return false
+                x += sx
+            }
+            y += sy
+        }
+        return true
     }
 
     // Llamado en cada repetición (cada medio segundo). Devuelve true si ha enviado el esquema.
     private fun asopoXrayTick(): Boolean {
         val mode = asopoXrayMode
-        if (mode == 1) {
-            asopoXrayActive = true
-        } else if (mode == 2) {
+        if (mode == 2 || (mode == 0 && (lastFrame == null || asopoBlackFrac < 0.25f))) {
             asopoXrayActive = false
-        } else if (asopoLastBlack && lastFrame != null) {
-            if (asopoBlackTicks < 1000) asopoBlackTicks++
-            if (asopoBlackTicks >= 2) asopoXrayActive = true
-        } else {
             asopoBlackTicks = 0
-            asopoXrayActive = false
+            return false
         }
-        if (!asopoXrayActive) return false
         return try {
-            asopoPushXray()
+            asopoComposeAndPush(mode)
         } catch (e: Exception) {
             Log.e(logTag, "asopo: esquema falló: $e")
+            asopoXrayActive = false
+            asopoBlackTicks = 0
             false
         }
     }
 
-    private fun asopoPushXray(): Boolean {
+    private fun asopoComposeAndPush(mode: Int): Boolean {
         val w = SCREEN_INFO.width
         val h = SCREEN_INFO.height
         if (w <= 0 || h <= 0) return false
-        val cap = lastFrame?.capacity() ?: (w * h * 4)
+        val frame = lastFrame
+        val cap = frame?.capacity() ?: (w * h * 4)
         val stride = cap / h // el mismo cálculo que hace Rust con el búfer
         if (stride < w * 4) return false
+        val real = asopoRealArr?.takeIf { it.size == cap } ?: ByteArray(cap).also { asopoRealArr = it }
+        if (frame != null) {
+            frame.rewind()
+            frame.get(real)
+            frame.rewind()
+        } else {
+            java.util.Arrays.fill(real, 0.toByte())
+        }
+        val rects = ArrayList<android.graphics.Rect>()
         val svc = InputService.ctx
         val bmp: android.graphics.Bitmap = if (svc != null) {
-            svc.asopoXray(w, h, SCREEN_INFO.scale)
+            svc.asopoXray(w, h, SCREEN_INFO.scale, rects)
         } else {
-            val b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-            val c = android.graphics.Canvas(b)
-            c.drawColor(Color.rgb(16, 22, 34))
-            val p = android.graphics.Paint()
-            p.isAntiAlias = true
-            p.color = Color.rgb(255, 214, 102)
-            p.textSize = max(11f, w / 44f)
-            c.drawText("ESQUEMA \u00b7 control de entrada (accesibilidad) no activo", 4f, p.textSize * 1.35f, p)
-            b
+            val nb = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val nc = android.graphics.Canvas(nb)
+            nc.drawColor(Color.rgb(16, 22, 34))
+            val np = android.graphics.Paint()
+            np.isAntiAlias = true
+            np.color = Color.rgb(255, 214, 102)
+            np.textSize = max(11f, w / 44f)
+            nc.drawText("ESQUEMA \u00b7 control de entrada (accesibilidad) no activo", 4f, np.textSize * 1.35f, np)
+            nb
+        }
+        // Contenido que la captura no enseña: elementos con texto cuyo recuadro llega entero en negro.
+        var hidden = 0
+        for (r in rects) {
+            if (asopoRectBlack(real, stride, w, h, r)) hidden++
+        }
+        val wanted = mode == 1 || asopoBlackFrac >= 0.97f ||
+            (rects.size >= 2 && hidden >= 2 && hidden * 10 >= rects.size * 6)
+        if (wanted) {
+            if (asopoBlackTicks < 1000) asopoBlackTicks++
+        } else {
+            asopoBlackTicks = 0
+        }
+        if (!wanted || (mode != 1 && asopoBlackTicks < 2)) {
+            bmp.recycle()
+            asopoXrayActive = false
+            return false
+        }
+        asopoXrayActive = true
+        val wire = asopoWireBuf?.takeIf { it.capacity() == w * h * 4 }
+            ?: ByteBuffer.allocate(w * h * 4).also { asopoWireBuf = it }
+        wire.clear()
+        bmp.copyPixelsToBuffer(wire)
+        bmp.recycle()
+        val wa = wire.array()
+        val full = mode == 1
+        val band = (max(11f, w / 44f) * 1.9f).toInt()
+        var y = 0
+        while (y < h) {
+            var ro = y * stride
+            var wo = y * w * 4
+            val all = full || y < band
+            val end = wo + w * 4
+            while (wo < end) {
+                if (all || asopoDark(real, ro)) {
+                    real[ro] = wa[wo]
+                    real[ro + 1] = wa[wo + 1]
+                    real[ro + 2] = wa[wo + 2]
+                    real[ro + 3] = wa[wo + 3]
+                }
+                ro += 4
+                wo += 4
+            }
+            y++
         }
         val out = asopoXrayBuffer?.takeIf { it.capacity() == cap }
             ?: ByteBuffer.allocateDirect(cap).also { asopoXrayBuffer = it }
         out.clear()
-        if (cap == w * h * 4) {
-            bmp.copyPixelsToBuffer(out)
-        } else {
-            val rows = ByteBuffer.allocate(w * h * 4)
-            bmp.copyPixelsToBuffer(rows)
-            val line = ByteArray(w * 4)
-            for (y in 0 until h) {
-                rows.position(y * w * 4)
-                rows.get(line)
-                out.position(y * stride)
-                out.put(line)
-            }
-        }
-        bmp.recycle()
+        out.put(real)
         out.rewind()
         FFI.onVideoFrameUpdate(out)
         lastFramePushAt = SystemClock.uptimeMillis()
@@ -355,7 +419,7 @@ class MainService : Service() {
     private fun asopoXrayReset() {
         asopoXrayMode = 0
         asopoXrayActive = false
-        asopoLastBlack = false
+        asopoBlackFrac = 0f
         asopoBlackTicks = 0
     }
 

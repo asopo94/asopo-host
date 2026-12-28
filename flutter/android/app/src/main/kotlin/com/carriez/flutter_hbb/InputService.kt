@@ -777,7 +777,7 @@ class InputService : AccessibilityService() {
 
     // Asopo 20261228: esquema de la pantalla actual con el árbol de accesibilidad, para pantallas que la
     // captura devuelve en negro (ventanas protegidas, como la app de venta de la FAS 750).
-    fun asopoXray(w: Int, h: Int, scale: Int): android.graphics.Bitmap {
+    fun asopoXray(w: Int, h: Int, scale: Int, rects: MutableList<Rect>?): android.graphics.Bitmap {
         val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp)
         c.drawColor(android.graphics.Color.rgb(16, 22, 34))
@@ -805,6 +805,9 @@ class InputService : AccessibilityService() {
             val click = n.isClickable || n.isCheckable || n.isLongClickable
             val kids = n.childCount
             if (rr > l && b > t && n.isVisibleToUser) {
+                if (label != null && rects != null && rects.size < 150) {
+                    rects.add(Rect(l.toInt(), t.toInt(), rr.toInt(), b.toInt()))
+                }
                 if (click) {
                     fill.color = android.graphics.Color.argb(70, 60, 200, 120)
                     c.drawRect(l, t, rr, b, fill)
