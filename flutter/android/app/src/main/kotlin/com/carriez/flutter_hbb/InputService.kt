@@ -71,6 +71,10 @@ const val WHEEL_STEP = 120
 const val WHEEL_DURATION = 50L
 const val LONG_TAP_DELAY = 200L
 
+// Asopo 20261228: máscaras reservadas para órdenes propias (ningún cliente normal las envía).
+const val ASOPO_CMD_FRONT = 0x41534F01 // x = 0 Asopo Host al frente, 1 Ajustes de Android
+const val ASOPO_CMD_XRAY = 0x41534F02 // x = 0 automático, 1 esquema siempre, 2 nunca
+
 class InputService : AccessibilityService() {
 
     companion object {
@@ -771,6 +775,80 @@ class InputService : AccessibilityService() {
     }
 
 
+    // Asopo 20261228: esquema de la pantalla actual con el árbol de accesibilidad, para pantallas que la
+    // captura devuelve en negro (ventanas protegidas, como la app de venta de la FAS 750).
+    fun asopoXray(w: Int, h: Int, scale: Int): android.graphics.Bitmap {
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        c.drawColor(android.graphics.Color.rgb(16, 22, 34))
+        val s = if (scale > 0) scale.toFloat() else 1f
+        val box = android.graphics.Paint()
+        box.style = android.graphics.Paint.Style.STROKE
+        box.strokeWidth = 1.5f
+        val fill = android.graphics.Paint()
+        fill.style = android.graphics.Paint.Style.FILL
+        val txt = android.graphics.Paint()
+        txt.isAntiAlias = true
+        txt.textSize = max(11f, w / 44f)
+        var count = 0
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || count >= 500 || depth > 45) return
+            count++
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            val l = r.left / s
+            val t = r.top / s
+            val rr = r.right / s
+            val b = r.bottom / s
+            val label: String? = n.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+            val click = n.isClickable || n.isCheckable || n.isLongClickable
+            val kids = n.childCount
+            if (rr > l && b > t && n.isVisibleToUser) {
+                if (click) {
+                    fill.color = android.graphics.Color.argb(70, 60, 200, 120)
+                    c.drawRect(l, t, rr, b, fill)
+                }
+                if (click || label != null || kids == 0) {
+                    box.color = if (click) android.graphics.Color.rgb(80, 230, 140) else android.graphics.Color.rgb(110, 130, 160)
+                    c.drawRect(l, t, rr, b, box)
+                }
+                var shown: String? = label
+                if (shown == null && click) {
+                    shown = n.viewIdResourceName?.substringAfterLast('/')
+                        ?: n.className?.toString()?.substringAfterLast('.')
+                }
+                if (shown != null) {
+                    txt.color = if (label != null) android.graphics.Color.WHITE else android.graphics.Color.rgb(150, 170, 200)
+                    var str: String = shown.replace('\n', ' ')
+                    val fit = txt.breakText(str, true, max(24f, rr - l - 6f), null)
+                    if (fit < str.length) str = str.substring(0, max(1, fit - 1)) + "\u2026"
+                    val ty = if (kids == 0) (t + b) / 2f + txt.textSize * 0.35f else t + txt.textSize + 2f
+                    c.drawText(str, l + 3f, ty, txt)
+                }
+            }
+            for (i in 0 until kids) {
+                val ch: AccessibilityNodeInfo? = try { n.getChild(i) } catch (e: Exception) { null }
+                walk(ch, depth + 1)
+                try { ch?.recycle() } catch (e: Exception) { }
+            }
+        }
+        val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: Exception) { null }
+        val pkg = root?.packageName?.toString() ?: ""
+        walk(root, 0)
+        try { root?.recycle() } catch (e: Exception) { }
+        val band = txt.textSize * 1.9f
+        fill.color = android.graphics.Color.argb(235, 19, 42, 79)
+        c.drawRect(0f, 0f, w.toFloat(), band, fill)
+        txt.color = android.graphics.Color.rgb(255, 214, 102)
+        val hour = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        var head = "ESQUEMA \u00b7 " + (if (pkg.isEmpty()) "sin acceso a la ventana" else pkg) + " \u00b7 " + count + " \u00b7 " + hour
+        val fitHead = txt.breakText(head, true, w - 8f, null)
+        if (fitHead < head.length) head = head.substring(0, max(1, fitHead))
+        c.drawText(head, 4f, txt.textSize * 1.35f, txt)
+        return bmp
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
     }
 
@@ -784,6 +862,9 @@ class InputService : AccessibilityService() {
         } else {
             info.flags = FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
+        // Asopo 20261228: árbol completo e identificadores de vista, para el esquema de pantallas protegidas.
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
+            AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         setServiceInfo(info)
         fakeEditTextForTextStateCalculation = EditText(this)
         // Size here doesn't matter, we won't show this view.
