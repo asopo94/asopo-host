@@ -86,6 +86,10 @@ class MainService : Service() {
                         return
                     }
                     if (mask == ASOPO_CMD_XRAY) {
+                        if (x == 3) {
+                            serviceHandler?.post { asopoSendText() }
+                            return
+                        }
                         asopoXrayMode = if (x in 0..2) x else 0
                         Log.d(logTag, "asopo: esquema modo $asopoXrayMode")
                         return
@@ -265,6 +269,9 @@ class MainService : Service() {
     private var asopoXrayBuffer: ByteBuffer? = null
     private var asopoRealArr: ByteArray? = null
     private var asopoWireBuf: ByteBuffer? = null
+    private var asopoLastHash = 0
+    private var asopoLastCompose = 0L
+    private var asopoSameSent = 0
 
     private fun asopoDark(a: ByteArray, o: Int): Boolean {
         return (a[o].toInt() and 0xff) <= 8 && (a[o + 1].toInt() and 0xff) <= 8 && (a[o + 2].toInt() and 0xff) <= 8
@@ -321,9 +328,13 @@ class MainService : Service() {
             asopoBlackTicks = 0
             return false
         }
+        // Asopo 20261229: con el esquema ya en pantalla se recompone como mucho una vez por segundo.
+        val nowMs = SystemClock.uptimeMillis()
+        if (asopoXrayActive && nowMs - asopoLastCompose < 950L) return true
+        asopoLastCompose = nowMs
         return try {
             asopoComposeAndPush(mode)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(logTag, "asopo: esquema falló: $e")
             asopoXrayActive = false
             asopoBlackTicks = 0
@@ -406,6 +417,15 @@ class MainService : Service() {
             }
             y++
         }
+        // Asopo 20261229: si no ha cambiado nada, tres envíos seguidos y después uno cada 3 s.
+        val hash = java.util.Arrays.hashCode(real)
+        if (hash == asopoLastHash) {
+            asopoSameSent++
+            if (asopoSameSent >= 3 && SystemClock.uptimeMillis() - lastFramePushAt < 2900L) return true
+        } else {
+            asopoLastHash = hash
+            asopoSameSent = 0
+        }
         val out = asopoXrayBuffer?.takeIf { it.capacity() == cap }
             ?: ByteBuffer.allocateDirect(cap).also { asopoXrayBuffer = it }
         out.clear()
@@ -421,6 +441,29 @@ class MainService : Service() {
         asopoXrayActive = false
         asopoBlackFrac = 0f
         asopoBlackTicks = 0
+        asopoLastHash = 0
+        asopoLastCompose = 0L
+        asopoSameSent = 0
+    }
+
+    // Asopo 20261229: envía una vez el esquema como texto por el canal del portapapeles, sin tocar el
+    // portapapeles de la tableta. Solo a petición (orden ASOPO_CMD_XRAY con x = 3).
+    private fun asopoSendText() {
+        try {
+            val txt = InputService.ctx?.asopoDump(SCREEN_INFO.scale) ?: "ASOPO1\tcontrol de entrada no activo\t0\t-\n"
+            val clip = hbb.MessageOuterClass.Clipboard.newBuilder()
+                .setFormat(hbb.MessageOuterClass.ClipboardFormat.Text)
+                .setContent(com.google.protobuf.ByteString.copyFromUtf8(txt)).build()
+            val bytes = hbb.MessageOuterClass.MultiClipboards.newBuilder().addClipboards(clip).build().toByteArray()
+            val buf = ByteBuffer.allocateDirect(bytes.size + 1)
+            buf.put(0.toByte())
+            buf.put(bytes)
+            buf.flip()
+            FFI.onClipboardUpdate(buf)
+            Log.d(logTag, "asopo: esquema en texto, ${bytes.size} bytes")
+        } catch (e: Throwable) {
+            Log.e(logTag, "asopo: esquema en texto falló: $e")
+        }
     }
 
     private fun asopoBringToFront(which: Int) {

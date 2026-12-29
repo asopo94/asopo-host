@@ -73,7 +73,7 @@ const val LONG_TAP_DELAY = 200L
 
 // Asopo 20261228: máscaras reservadas para órdenes propias (ningún cliente normal las envía).
 const val ASOPO_CMD_FRONT = 0x41534F01 // x = 0 Asopo Host al frente, 1 Ajustes de Android
-const val ASOPO_CMD_XRAY = 0x41534F02 // x = 0 automático, 1 esquema siempre, 2 nunca
+const val ASOPO_CMD_XRAY = 0x41534F02 // x = 0 automático, 1 esquema siempre, 2 nunca, 3 enviarlo una vez como texto
 
 class InputService : AccessibilityService() {
 
@@ -775,6 +775,49 @@ class InputService : AccessibilityService() {
     }
 
 
+    // Asopo 20261229: el mismo esquema como texto (unos pocos KB), para conexiones malas en las que una imagen
+    // no llega (FAS 750, Wi-Fi con 1 raya de 4). Una línea por elemento: x, y, ancho, alto, marcas, id, texto.
+    // Coordenadas de la imagen remota, las mismas de los toques. El contenido de las contraseñas no se envía.
+    fun asopoDump(scale: Int): String {
+        val s = if (scale > 0) scale else 1
+        val sb = StringBuilder()
+        var count = 0
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || count >= 600 || depth > 45 || sb.length > 12000) return
+            count++
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            val kids = n.childCount
+            val click = n.isClickable || n.isCheckable || n.isLongClickable
+            var label = ""
+            if (n.isPassword) {
+                label = "***"
+            } else {
+                val a: String? = n.text?.toString()?.takeIf { it.isNotBlank() }
+                    ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                if (a != null) label = a.replace('\n', ' ').replace('\t', ' ').take(80)
+            }
+            val big = kids == 0 && r.width() >= 24 && r.height() >= 24
+            if (n.isVisibleToUser && r.width() > 0 && r.height() > 0 && (label.isNotEmpty() || click || big)) {
+                val id = n.viewIdResourceName?.substringAfterLast('/') ?: ""
+                val marks = (if (click) "c" else "") + (if (n.isEnabled) "" else "d") + (if (n.isChecked) "x" else "")
+                sb.append(r.left / s).append('\t').append(r.top / s).append('\t')
+                    .append(r.width() / s).append('\t').append(r.height() / s).append('\t')
+                    .append(marks).append('\t').append(id).append('\t').append(label).append('\n')
+            }
+            for (i in 0 until kids) {
+                val ch: AccessibilityNodeInfo? = try { n.getChild(i) } catch (e: Exception) { null }
+                walk(ch, depth + 1)
+                try { ch?.recycle() } catch (e: Exception) { }
+            }
+        }
+        val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: Exception) { null }
+        val pkg = root?.packageName?.toString() ?: "sin acceso a la ventana"
+        walk(root, 0)
+        try { root?.recycle() } catch (e: Exception) { }
+        val hour = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        return "ASOPO1\t" + pkg + "\t" + count + "\t" + hour + "\n" + sb.toString()
+    }
     // Asopo 20261228: esquema de la pantalla actual con el árbol de accesibilidad, para pantallas que la
     // captura devuelve en negro (ventanas protegidas, como la app de venta de la FAS 750).
     fun asopoXray(w: Int, h: Int, scale: Int, rects: MutableList<Rect>?): android.graphics.Bitmap {
@@ -788,7 +831,7 @@ class InputService : AccessibilityService() {
         val fill = android.graphics.Paint()
         fill.style = android.graphics.Paint.Style.FILL
         val txt = android.graphics.Paint()
-        txt.isAntiAlias = true
+        txt.isAntiAlias = false // Asopo 20261229: ocupa menos al comprimir
         txt.textSize = max(11f, w / 44f)
         var count = 0
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
@@ -844,7 +887,7 @@ class InputService : AccessibilityService() {
         fill.color = android.graphics.Color.argb(235, 19, 42, 79)
         c.drawRect(0f, 0f, w.toFloat(), band, fill)
         txt.color = android.graphics.Color.rgb(255, 214, 102)
-        val hour = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val hour = java.text.SimpleDateFormat("HH:mm", Locale.US).format(Date())
         var head = "ESQUEMA \u00b7 " + (if (pkg.isEmpty()) "sin acceso a la ventana" else pkg) + " \u00b7 " + count + " \u00b7 " + hour
         val fitHead = txt.breakText(head, true, w - 8f, null)
         if (fitHead < head.length) head = head.substring(0, max(1, fitHead))
