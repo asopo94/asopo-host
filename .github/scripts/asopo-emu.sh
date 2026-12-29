@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Asopo Host Android: tableta virtual Android 8.1 de 600x1024 a 160 ppp, como la FAS 750 (HSG1441).
 # Todo lo que sale de aquí va CIFRADO al artefacto: el registro público solo muestra pasos y el ID.
+# 20261229: repetición con el lector del esquema en texto corregido (el Host lo envía comprimido con zstd).
 set -uo pipefail
 R="$PWD/results"; mkdir -p "$R"
 SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
