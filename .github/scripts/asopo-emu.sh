@@ -97,6 +97,13 @@ while [ "$(date +%s)" -lt "$end" ]; do
     adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|SECURE' | head -8 > "$R/secure.txt" 2>&1
     echo "   foco: $(grep -c SECURE "$R/secure.txt") ventanas SECURE"
   fi
+  # Asopo 20261229: red lenta y con retardo (como la Wi-Fi de la FAS) entre los minutos 10 y 13.
+  if [ $sec = 1 ] && [ "${red:-0}" = 0 ] && [ $el -ge 600 ]; then red=1; step "red mala: subida 40 kbit/s, retardo 100-400 ms"
+    { adb emu network speed 40:400; adb emu network delay 100:400; adb emu network status; } > "$R/red.txt" 2>&1; cat "$R/red.txt"
+  fi
+  if [ "${red:-0}" = 1 ] && [ $el -ge 780 ]; then red=2; step "red normal"
+    { adb emu network speed full; adb emu network delay none; adb emu network status; } >> "$R/red.txt" 2>&1
+  fi
   if [ $sec = 1 ] && [ $el -ge 840 ]; then sec=2; step "fin de pantalla protegida"
     adb shell input keyevent 3; sleep 2; adb shell locksettings clear --old 1234 >> "$R/pin.txt" 2>&1; shot s2-tras-protegida
   fi
